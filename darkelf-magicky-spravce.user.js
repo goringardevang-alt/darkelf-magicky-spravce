@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dark Elf - Magický správce
 // @namespace    https://github.com/goringardevang-alt/darkelf-magicky-spravce
-// @version      1.66
+// @version      1.68
 // @description  Magic list pro darkelf.cz: přečte ho, zkontroluje MO a šance podle tvé SK, naloží dávku do kouzlení, spočítá manu a hlídá, co se doopravdy seslalo. Vše v jednom souboru.
 // @author       Gorin & Claude Opus 5 (základ: Noxtrip)
 // @match        *://*.darkelf.cz/*
@@ -13,7 +13,7 @@
 // ==/UserScript==
 
 // ─────────────────────────────────────────────────────────────
-// Dark Elf - Magický správce v1.66   (Core Utils v2.49 uvnitř)
+// Dark Elf - Magický správce v1.68   (Core Utils v2.52 uvnitř)
 //
 // Základ: magický skript od Noxtripa.
 // Přepsal a rozšířil Claude Opus 5 ve spolupráci s Gorinem.
@@ -27,7 +27,7 @@ if (!window.DarkElfUtils) {
     'use strict';
 
     window.DarkElfUtils = {
-        VERSION: '2.49',
+        VERSION: '2.52',
 
         getLeague: function() {
             const isValid = (val) => val && val !== '0' && val.toLowerCase() !== 'default' && val !== '';
@@ -57,6 +57,35 @@ if (!window.DarkElfUtils) {
             if (isValid(fallback)) return fallback.toUpperCase();
 
             return 'DEFAULT';
+        },
+
+        getGameLeague: function() {
+            const isValid = (val) => val && val !== '0' && val.toLowerCase() !== 'default';
+            const zVolani = (b) => {
+                const m = b && /(?:PageLoad|mapStart|sendTextAreaSpells)\(\s*['"]([^'"]+)['"]/
+                    .exec(b.getAttribute('onload') || '');
+                return m && isValid(m[1]) ? m[1] : null;
+            };
+            try {
+
+                let l = zVolani(document.body);
+                if (l) return l;
+                const tl = document.getElementById('b_send_selected');
+                const m = tl && /sendTextAreaSpells\(\s*['"]([^'"]+)['"]/.exec(tl.getAttribute('onclick') || '');
+                if (m && isValid(m[1])) return m[1];
+
+                const rodic = window.parent;
+                for (let i = 0; rodic && i < rodic.frames.length; i++) {
+                    try { l = zVolani(rodic.frames[i].document.body); } catch (e) { l = null; }
+                    if (l) return l;
+                }
+            } catch (e) {  }
+
+            try {
+                const api = localStorage.getItem('de_league_api');
+                if (isValid(api)) return api;
+            } catch (e) {  }
+            return this.getLeague();
         },
 
         fetchPage: async function(url, ttlSekund) {
@@ -776,8 +805,10 @@ if (!window.DarkElfUtils) {
 
             const byName = {};
 
+            const jinde = new Set();
+
             cached.zeme.forEach(z => {
-                if (parseInt(z.id_aliance, 10) !== myAli) return;
+                if (parseInt(z.id_aliance, 10) !== myAli) { if (z.hrac) jinde.add(z.hrac); return; }
                 const name = z.hrac;
                 const idRasa = parseInt(z.id_rasa, 10);
                 if (!name || !Number.isInteger(idRasa)) return;
@@ -794,6 +825,7 @@ if (!window.DarkElfUtils) {
                 const registry = this._getRegistry();
                 roster.forEach(name => {
                     if (byName[name]) return;
+                    if (jinde.has(name)) return;
                     const idRasa = registry[name];
                     if (!Number.isInteger(idRasa)) return;
                     byName[name] = {
@@ -1965,10 +1997,37 @@ if (!window.DarkElfUtils) {
         return ids;
     }
 
-    let _mapDocPromise = null;
+    let _mapDocPromise = null, _mapDocDen = null;
     function _fetchMapDoc() {
-        if (!_mapDocPromise) _mapDocPromise = window.DarkElfUtils.fetchPage('/map_new.asp');
+        const den = _herniDen();
+        if (!_mapDocPromise || (den != null && den !== _mapDocDen)) {
+            _mapDocDen = den;
+            _mapDocPromise = window.DarkElfUtils.fetchPage('/map_new.asp');
+        }
         return _mapDocPromise;
+    }
+
+    function _herniDen() {
+        const h = window.DarkElfUtils.MapAPI.getHeader();
+        const den = h ? parseInt(h.den, 10) : NaN;
+        return isNaN(den) ? null : den;
+    }
+
+    function _denMapy(doc) {
+        const el = doc.getElementById('info_text');
+        const m = el && (el.textContent || '').match(/den\s+(\d+)/i);
+        return m ? parseInt(m[1], 10) : null;
+    }
+
+    function _ctiPolohu(countryId) {
+        const z = window.DarkElfUtils.Cache.get('heroIds', countryId);
+        if (z === null || Array.isArray(z)) return z;
+        const den = _herniDen();
+        if (z.den != null && den != null && z.den !== den) return null;
+        return Array.isArray(z.ids) ? z.ids : null;
+    }
+    function _ulozPolohu(countryId, ids) {
+        window.DarkElfUtils.Cache.set('heroIds', countryId, { den: _herniDen(), ids: ids });
     }
 
     if (window.location.pathname.toLowerCase().includes('map_new.asp') ||
@@ -1980,7 +2039,7 @@ if (!window.DarkElfUtils) {
             const heroIds = _parseHeroIds(document, msg.id);
             try {
                 window.parent.postMessage(
-                    { type: 'DE_HERO_RESPONSE', id: msg.id, heroIds },
+                    { type: 'DE_HERO_RESPONSE', id: msg.id, heroIds, den: _denMapy(document) },
                     '*'
                 );
             } catch(e) {}
@@ -2092,7 +2151,7 @@ if (!window.DarkElfUtils) {
 
         getIds: function(countryId, forceRefresh) {
             if (!forceRefresh) {
-                const cached = window.DarkElfUtils.Cache.get('heroIds', countryId);
+                const cached = _ctiPolohu(countryId);
                 if (cached !== null) return Promise.resolve(cached);
             }
 
@@ -2106,7 +2165,7 @@ if (!window.DarkElfUtils) {
                         return;
                     }
                     const ids = _parseHeroIds(doc, countryId);
-                    window.DarkElfUtils.Cache.set('heroIds', countryId, ids);
+                    _ulozPolohu(countryId, ids);
                     console.warn('DarkElfUtils.HeroAPI.getIds: ' + duvod +
                                  ' – hrdiny (' + ids.length + ') jsem vzal ze staženého' +
                                  ' map_new.asp (země ' + countryId + ').');
@@ -2131,8 +2190,14 @@ if (!window.DarkElfUtils) {
                     if (String(msg.id) !== String(countryId)) return;
                     clearTimeout(timeout);
                     window.parent.removeEventListener('message', handler);
+
+                    const den = _herniDen();
+                    if (msg.den != null && den != null && msg.den < den) {
+                        _fallback('mapový rám je ještě ze dne ' + msg.den, resolve);
+                        return;
+                    }
                     const ids = msg.heroIds || [];
-                    window.DarkElfUtils.Cache.set('heroIds', countryId, ids);
+                    _ulozPolohu(countryId, ids);
                     resolve(ids);
                 }
 
@@ -2155,6 +2220,263 @@ if (!window.DarkElfUtils) {
     if (currentLeague !== 'DEFAULT' && !window.location.pathname.includes('login') && !window.location.pathname.includes('ligy.asp')) {
         localStorage.setItem("de_last_known_league", currentLeague);
     }
+
+    window.DarkElfUtils.MapArrows = (function () {
+        const NS = 'http://www.w3.org/2000/svg';
+        const ID_VRSTVY = 'de-bm-sipky';
+        const BARVY = { 4: '#ffb020', 3: '#ff5555', 1: '#5bc0ff' };
+        const BARVA_JINA = '#f2f2f2';
+        const BARVY_DNU = ['#ffb020', '#ff7a3d', '#e8577a'];
+        const OK = '#62d26f', CHYBI = '#ff5555';
+        const POZICE_ODZNAKU = [0.3, 0.7, 0.5];
+        const USEKU_TRASY = 16;
+        const zdroje = {};
+        let vrstva = null, skupina = null, nakreslene = [];
+
+        const prvek = (tag, a) => {
+            const el = document.createElementNS(NS, tag);
+            for (const k in a) if (a[k] !== null && a[k] !== undefined) el.setAttribute(k, a[k]);
+            return el;
+        };
+        const mapa = () => document.getElementById('maps');
+
+        function stredZeme(id) {
+            const m = mapa(), land = document.getElementById('x' + id);
+            if (!m || !land) return null;
+            const a = m.getBoundingClientRect(), r = land.getBoundingClientRect();
+            return {
+                x: r.left - a.left - m.clientLeft + m.scrollLeft + r.width / 2,
+                y: r.top - a.top - m.clientTop + m.scrollTop + r.height / 2,
+            };
+        }
+
+        function trasa(z, kam, pruh) {
+            const dx = kam.x - z.x, dy = kam.y - z.y, delka = Math.hypot(dx, dy);
+            if (delka < 1) return null;
+            const zaklad = Math.min(38, delka * 0.16);
+            const prohnuti = zaklad + pruh * Math.max(zaklad, 24);
+            const cx = (z.x + kam.x) / 2 - dy / delka * prohnuti;
+            const cy = (z.y + kam.y) / 2 + dx / delka * prohnuti;
+            const bod = (t) => ({
+                x: (1 - t) * (1 - t) * z.x + 2 * t * (1 - t) * cx + t * t * kam.x,
+                y: (1 - t) * (1 - t) * z.y + 2 * t * (1 - t) * cy + t * t * kam.y,
+            });
+            const tz = POZICE_ODZNAKU[pruh % POZICE_ODZNAKU.length], o = bod(tz);
+            return { d: `M ${z.x} ${z.y} Q ${cx} ${cy} ${kam.x} ${kam.y}`, x: o.x, y: o.y, tz, bod };
+        }
+
+        function vzdalenostOdTrasy(t, x, y) {
+            let nejmene = Infinity, a = t.bod(0);
+            for (let i = 1; i <= USEKU_TRASY; i++) {
+                const b = t.bod(i / USEKU_TRASY);
+                const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
+                const k = d2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / d2)) : 0;
+                nejmene = Math.min(nejmene, Math.hypot(x - a.x - k * dx, y - a.y - k * dy));
+                a = b;
+            }
+            return nejmene;
+        }
+
+        function zajistiVrstvu(m) {
+            if (!vrstva) {
+                vrstva = prvek('svg', {});
+                vrstva.id = ID_VRSTVY;
+
+                vrstva.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;'
+                    + 'pointer-events:none;z-index:15';
+                const defs = prvek('defs', {});
+                const hrot = (id, barva, sirka, vyska) => {
+                    const h = prvek('marker', { id, viewBox: '0 0 9 8', refX: '7.5', refY: '4', orient: 'auto',
+                        markerUnits: 'userSpaceOnUse', markerWidth: sirka, markerHeight: vyska });
+                    h.appendChild(prvek('path', { d: 'M0 0 L9 4 L0 8 L3 4 Z', fill: barva }));
+                    defs.appendChild(h);
+                };
+                Object.keys(BARVY).map((typ) => [typ, BARVY[typ]]).concat([['jiny', BARVA_JINA]]).forEach(([typ, barva]) => {
+                    hrot(`de-bm-hrot-${typ}-moje`, barva, 17, 15);
+                    hrot(`de-bm-hrot-${typ}-spojenec`, barva, 11, 10);
+                });
+                BARVY_DNU.forEach((barva, d) => hrot(`de-ma-hrot-den${d}`, barva, 17, 15));
+                vrstva.appendChild(defs);
+                skupina = prvek('g', {});
+                vrstva.appendChild(skupina);
+            }
+            if (vrstva.parentNode !== m) m.appendChild(vrstva);
+        }
+
+        const jeMoje = (s) => !!(s.plan || s.muj);
+        const klicUtoku = (s) => [s.z, s.do, s.typ, s.hrac === undefined ? '' : s.hrac, s.muj ? 1 : 0].join(':');
+
+        function slij() {
+            const skutecne = [], plany = [], videne = new Set();
+            Object.keys(zdroje).forEach((jmeno) => zdroje[jmeno].forEach((s) => {
+                if (!s || s.z === null || s.z === undefined || s.do === null || s.do === undefined) return;
+                if (s.plan) { plany.push(Object.assign({}, s, { druh: 'plan' })); return; }
+                const k = klicUtoku(s);
+                if (videne.has(k)) return;
+                videne.add(k);
+                skutecne.push(Object.assign({}, s, { druh: 'bezPlanu' }));
+            }));
+            const zbyle = [];
+            plany.forEach((p) => {
+                const u = skutecne.find((s) => s.muj && s.druh === 'bezPlanu'
+                    && String(s.z) === String(p.z) && String(s.do) === String(p.do) && s.typ === p.typ);
+                if (u) { u.druh = 'sPlanem'; u.planem = p; } else zbyle.push(p);
+            });
+
+            skutecne.sort((a, b) => Number(!!a.muj) - Number(!!b.muj) || (b.typ || 0) - (a.typ || 0));
+            return skutecne.concat(zbyle);
+        }
+
+        function pruhy(seznam) {
+            const obsazeno = new Map(), out = new Map();
+            seznam.filter(jeMoje).concat(seznam.filter((s) => !jeMoje(s))).forEach((s) => {
+                const k = s.z + '>' + s.do, p = obsazeno.get(k) || 0;
+                obsazeno.set(k, p + 1);
+                out.set(s, p);
+            });
+            return out;
+        }
+
+        function cara(s, t) {
+            if (s.druh === 'plan') {
+                const den = Math.max(0, Math.min(2, s.den || 0));
+                const prisun = s.typ === 1;
+                const barva = prisun ? BARVY[1] : BARVY_DNU[den];
+                const g = prvek('g', { class: 'de-ma-plan', 'data-z': s.z, 'data-do': s.do, 'data-stitek': s.stitek });
+                g.style.filter = 'drop-shadow(0 0 1px #000)';
+                g.appendChild(prvek('path', {
+                    class: 'de-ma-cara', 'data-typ': s.typ, d: t.d, fill: 'none', stroke: barva, 'stroke-linecap': 'round',
+                    'stroke-width': prisun ? 2.2 : 3, 'stroke-dasharray': '9 6',
+                    'marker-end': prisun ? 'url(#de-bm-hrot-1-moje)' : `url(#de-ma-hrot-den${den})`,
+                }));
+                return g;
+            }
+            const barva = BARVY[s.typ] || BARVA_JINA;
+            const typ = BARVY[s.typ] ? s.typ : 'jiny';
+            const g = prvek('g', {
+                class: 'de-bm-sipka ' + (s.muj ? 'de-bm-sipka-moje' : 'de-bm-sipka-spojenec'),
+                'data-z': s.z, 'data-do': s.do,
+            });
+            g.style.filter = 'drop-shadow(0 0 1px #000)';
+            const p = prvek('path', {
+                class: 'de-bm-cara', 'data-typ': s.typ, d: t.d, fill: 'none', stroke: barva, 'stroke-linecap': 'round',
+                'stroke-width': s.muj ? 3.4 : 1.6,
+                'marker-end': `url(#de-bm-hrot-${typ}-${s.muj ? 'moje' : 'spojenec'})`,
+            });
+            if (!s.muj) p.setAttribute('stroke-dasharray', '6 4');
+            g.appendChild(p);
+            return g;
+        }
+
+        function obsahOdznaku(s) {
+            if (s.druh === 'plan') {
+                if (s.sila === null || s.sila === undefined) return null;
+                const okraj = s.typ === 1 ? BARVY[1] : (s.stav === 'chybi' ? CHYBI : OK);
+                return { text: String(s.sila), okraj, moje: true, carky: '3 2', tlustsi: false, trida: 'de-ma-odznak' };
+            }
+            if (!s.odznak || s.sila === null || s.sila === undefined) return null;
+            let text = String(s.sila), okraj = BARVY[s.typ] || BARVA_JINA, tlustsi = false;
+            if (s.druh === 'sPlanem' && s.planem.potreba !== null && s.planem.potreba !== undefined) {
+                const stacilo = s.sila >= s.planem.potreba;
+                text += stacilo ? ' ✓' : ' ✗';
+                okraj = stacilo ? OK : CHYBI;
+                tlustsi = true;
+            }
+            return {
+                text, okraj, moje: !!s.muj, carky: s.muj ? null : '3 2', tlustsi,
+                trida: 'de-bm-odznak ' + (s.muj ? 'de-bm-odznak-moje' : 'de-bm-odznak-spojenec') + (s.druh === 'sPlanem' ? ' de-ma-splanem' : ''),
+            };
+        }
+
+        function odznak(s, o, bod) {
+            const g = prvek('g', { class: o.trida, 'data-z': s.z, 'data-do': s.do, 'data-typ': s.typ,
+                'data-hrac': s.plan ? null : (s.hrac === null || s.hrac === undefined ? '' : s.hrac) });
+            g.style.filter = 'drop-shadow(0 0 1px #000)';
+            const [pismo, , , vyska] = o.moje ? [12.5, 8.5, 13, 18] : [10.5, 7, 9, 14];
+            const ramecek = prvek('rect', {
+                x: bod.x - o.sirka / 2, y: bod.y - vyska / 2, width: o.sirka, height: vyska, rx: o.moje ? 6 : 4,
+                fill: '#170a05', stroke: o.okraj, 'stroke-width': o.tlustsi ? 2.4 : (o.moje ? 1.5 : 1.2),
+            });
+            if (o.carky) ramecek.setAttribute('stroke-dasharray', o.carky);
+            g.appendChild(ramecek);
+            const popis = prvek('text', {
+                x: bod.x, y: bod.y + 0.5, fill: '#fff', 'font-family': 'Arial', 'font-size': pismo, 'font-weight': 'bold',
+                'text-anchor': 'middle', 'dominant-baseline': 'central',
+            });
+            popis.textContent = o.text;
+            g.appendChild(popis);
+            return g;
+        }
+
+        function kresli() {
+            const m = mapa();
+            if (!m) return;
+            const seznam = slij(), pruh = pruhy(seznam);
+            const sipky = [], odznakySpojencu = [], odznaky = [], obsazeno = [];
+            nakreslene = [];
+            seznam.forEach((s) => {
+                const a = stredZeme(s.z), b = stredZeme(s.do);
+                const t = a && b ? trasa(a, b, pruh.get(s)) : null;
+                if (!t) return;
+                nakreslene.push({ s, t });
+                sipky.push(cara(s, t));
+            });
+
+            const prekryva = (r) => obsazeno.some((q) => r.x < q.x + q.w + 2 && q.x < r.x + r.w + 2 && r.y < q.y + q.h + 2 && q.y < r.y + r.h + 2);
+            const umisti = (o, t) => {
+                let nej = null;
+                for (const krok of [0, 0.08, -0.08, 0.16, -0.16, 0.24, -0.24, 0.32, -0.32]) {
+                    const p = t.bod(Math.max(0.12, Math.min(0.88, t.tz + krok)));
+                    const r = { x: p.x - o.sirka / 2, y: p.y - o.vyska / 2, w: o.sirka, h: o.vyska };
+                    if (!nej) nej = { p, r };
+                    if (!prekryva(r)) { nej = { p, r }; break; }
+                }
+                obsazeno.push(nej.r);
+                return nej.p;
+            };
+            const sOdznakem = nakreslene.map((n) => ({ n, o: obsahOdznaku(n.s) })).filter((x) => x.o);
+            sOdznakem.forEach(({ o }) => {
+                const [, znak, okraj, vyska] = o.moje ? [12.5, 8.5, 13, 18] : [10.5, 7, 9, 14];
+                o.sirka = o.text.length * znak + okraj;
+                o.vyska = vyska;
+            });
+            sOdznakem.filter((x) => x.o.moje).concat(sOdznakem.filter((x) => !x.o.moje)).forEach(({ n, o }) => {
+                (o.moje ? odznaky : odznakySpojencu).push(odznak(n.s, o, umisti(o, n.t)));
+            });
+            if (!sipky.length) {
+                if (vrstva) vrstva.remove();
+                return;
+            }
+            zajistiVrstvu(m);
+
+            skupina.replaceChildren(...sipky, ...odznakySpojencu, ...odznaky);
+        }
+
+        return {
+
+            set: function (jmeno, sipky) {
+                zdroje[jmeno] = Array.isArray(sipky) ? sipky : [];
+                kresli();
+            },
+
+            prekresli: kresli,
+
+            vrstva: function () { return vrstva; },
+
+            naBode: function (x, y, dosah, filtr) {
+                let nej = null, d = dosah;
+                nakreslene.forEach((n) => {
+                    if (filtr && !filtr(n.s)) return;
+                    const v = vzdalenostOdTrasy(n.t, x, y);
+                    if (v <= d) { d = v; nej = n.s; }
+                });
+                return nej;
+            },
+            stredZeme: stredZeme,
+            BARVY: BARVY,
+            BARVY_DNU: BARVY_DNU,
+        };
+    })();
 
     document.addEventListener('click', function(e) {
         if (localStorage.getItem('de_picker_mode') === 'hero') {
@@ -2328,7 +2650,8 @@ if (!window.DarkElfUtils) {
 
     function saveToStorageAndRefresh(mapData) {
 
-        let leagueId = window.DarkElfUtils.getLeague();
+        const J = window.DarkElfUtils;
+        let leagueId = J.getGameLeague ? J.getGameLeague() : J.getLeague();
         if (leagueId === 'DEFAULT') {
             try { leagueId = localStorage.getItem("de_last_known_league") || leagueId; } catch (e) {}
         }
@@ -2790,6 +3113,67 @@ if (!window.DarkElfUtils) {
             : (h.dopisky || []).join(" · ");
         const pozn = [h.poznamka, nas].filter(Boolean).join(" · ");
         return [h.jmeno, h.pocet, mimo, pozn].join(" - ").replace(/\s+$/, "");
+    }
+
+    function alianceVMape(zeme) {
+        const podleId = Object.create(null);
+        (zeme || []).forEach(z => {
+            if (!z || !z.id_aliance || !z.aliance) return;
+            const id = String(z.id_aliance);
+            const a = podleId[id]
+                || (podleId[id] = { id: id, nazev: String(z.aliance), zemi: 0, hraci: Object.create(null) });
+            a.zemi++;
+            if (z.hrac) a.hraci[z.hrac] = true;
+        });
+        return Object.keys(podleId).map(id => podleId[id])
+            .map(a => ({ id: a.id, nazev: a.nazev, zemi: a.zemi, hracu: Object.keys(a.hraci).length }))
+            .sort((a, b) => (b.zemi - a.zemi) || a.nazev.localeCompare(b.nazev, "cs"));
+    }
+
+    function soupiskaAliance(zeme, idAliance) {
+        const id = String(idAliance), pocty = Object.create(null);
+        (zeme || []).forEach(z => {
+            if (!z || !z.hrac || String(z.id_aliance) !== id) return;
+            pocty[z.hrac] = (pocty[z.hrac] || 0) + 1;
+        });
+        return Object.keys(pocty).map(j => ({ jmeno: j, pocet: pocty[j] }))
+            .sort((a, b) => (b.pocet - a.pocet) || a.jmeno.localeCompare(b.jmeno, "cs"));
+    }
+
+    function doplnSoupisku(data, soupiska) {
+        const vysledek = { pridano: 0, opraveno: 0, nejde: [] };
+        if (!data) return vysledek;
+        data.hraci = data.hraci || [];
+        const znami = Object.create(null);
+        data.hraci.forEach(h => { znami[normalizeText(h.jmeno)] = h; });
+        (soupiska || []).forEach(s => {
+            const klic = normalizeText(s.jmeno);
+            const h = znami[klic];
+            if (h) {
+                if (h.pocet !== s.pocet) { h.pocet = s.pocet; vysledek.opraveno++; }
+                return;
+            }
+            const novy = { jmeno: s.jmeno, pocet: s.pocet, mimo: [], poznamka: "", dopisky: [] };
+            const zpet = hracskyRadek(zapisHrace(novy));
+            if (!zpet || normalizeText(zpet.jmeno) !== klic) { vysledek.nejde.push(s.jmeno); return; }
+            data.hraci.push(novy);
+            znami[klic] = novy;
+            vysledek.pridano++;
+        });
+        return vysledek;
+    }
+
+    function odeberPrazdneHrace(data) {
+        if (!data || !data.hraci) return 0;
+        const pred = data.hraci.length;
+        data.hraci = data.hraci.filter(h =>
+            (h.mimo || []).length || h.poznamka || (h.dopisky || []).length);
+        return pred - data.hraci.length;
+    }
+
+    function hlavickaDnes() {
+        const d = new Date();
+        return "ML " + d.getDate() + "." + (d.getMonth() + 1) + ".";
     }
 
     const KAT_TOP = "Top prio";
@@ -5463,6 +5847,19 @@ if (!window.DarkElfUtils) {
         catch (e) { return false; }
     }
 
+    function nactiSoupiskuVolbu() {
+        try {
+            const u = JSON.parse(localStorage.getItem(odecLigaKlic("soupiska")));
+            return u && u.id ? u : null;
+        } catch (e) { return null; }
+    }
+    function ulozSoupiskuVolbu(v) {
+        try {
+            if (v) localStorage.setItem(odecLigaKlic("soupiska"), JSON.stringify(v));
+            else localStorage.removeItem(odecLigaKlic("soupiska"));
+        } catch (e) { }
+    }
+
     const OKNO_ID = "ml_nalezy_okno";
 
     const OKNO_ZNOVU_KLIC = "de_ml_okno_znovu";
@@ -5967,6 +6364,21 @@ if (!window.DarkElfUtils) {
         smazat.title = "Smazat načtený ML a začít nanovo";
         smazat.style.cssText = "margin:6px 0 4px 4px;padding:3px 8px;cursor:pointer;";
 
+        const soupiskaRadek = document.createElement("div");
+        soupiskaRadek.style.cssText = "font-size:11px;color:#aa88dd;margin:0 0 4px 0;";
+        soupiskaRadek.appendChild(document.createTextNode("Soupiska: "));
+        const soupiskaVolba = document.createElement("select");
+        soupiskaVolba.id = "ml_soupiska";
+        soupiskaVolba.style.cssText = "font-size:10px;max-width:75%;background-color:transparent;"
+            + "color:#BB7755;border:1px solid #555;";
+        soupiskaVolba.title = "Hráči vybrané aliance se při Přechroustat doplní do listu "
+            + "(jméno - počet zemí - // -), jako to dělá tlačítko na stránce Aliance.";
+        soupiskaRadek.appendChild(soupiskaVolba);
+        const soupiskaInfo = document.createElement("div");
+        soupiskaInfo.id = "ml_soupiska_info";
+        soupiskaInfo.style.cssText = "color:#888;display:none;";
+        soupiskaRadek.appendChild(soupiskaInfo);
+
         const vystup = document.createElement("div");
         vystup.id = "ml_vystup";
         vystup.style.cssText = "font-size:11px;color:#ccc;max-width:100%;overflow-wrap:break-word;";
@@ -5992,6 +6404,7 @@ if (!window.DarkElfUtils) {
         telo.appendChild(tlacitko);
         telo.appendChild(obnovit);
         telo.appendChild(smazat);
+        telo.appendChild(soupiskaRadek);
         telo.appendChild(vystup);
         telo.appendChild(zpetnyText);
         telo.appendChild(kopirovat);
@@ -6007,7 +6420,7 @@ if (!window.DarkElfUtils) {
             const skryto = telo.style.display === "none";
             telo.style.display = skryto ? "block" : "none";
             hlavicka.textContent = (skryto ? "▾" : "▸") + " Přehled magic listu";
-            if (skryto) obnovUlozene();
+            if (skryto) { obnovUlozene(); obnovSoupiskuVolby(); }
         };
 
         kopirovat.onclick = (e) => {
@@ -6036,6 +6449,114 @@ if (!window.DarkElfUtils) {
                        zFormulare: null, revize: 0 };
 
         function zmenaDat() { stav.revize++; }
+
+        async function zemeProSoupisku() {
+            if (stav.zeme) return stav.zeme;
+            try {
+                const M = window.DarkElfUtils.MapAPI;
+                await M.fetch();
+                const c = window.DarkElfUtils.Cache.get("api", "map_json");
+                if (c && c.zeme && !(M._patriPrihlasenemu && !M._patriPrihlasenemu(c))) return c.zeme;
+            } catch (e) { }
+            return null;
+        }
+
+        function mojeAliance() {
+            try {
+                const h = stav.hlavicka || window.DarkElfUtils.MapAPI.getHeader();
+                return h && h.id_aliance != null ? String(h.id_aliance) : null;
+            } catch (e) { return null; }
+        }
+
+        function naplnSoupiskuVolby(aliance) {
+            const volba = nactiSoupiskuVolbu();
+            const moje = mojeAliance();
+            soupiskaVolba.innerHTML = "";
+            const pridej = (hodnota, text) => {
+                const o = document.createElement("option");
+                o.value = hodnota;
+                o.textContent = text;
+                soupiskaVolba.appendChild(o);
+            };
+            pridej("", "vypnuto");
+            const seznam = aliance || [];
+            seznam.forEach(a => {
+                pridej(a.id, a.nazev + (a.id === moje ? " (moje)" : "") + " · " + a.hracu);
+                soupiskaVolba.lastChild.setAttribute("data-nazev", a.nazev);
+            });
+
+            if (volba && !seznam.some(a => a.id === volba.id)) {
+                pridej(volba.id, volba.nazev + (aliance ? " (není v mapě)" : ""));
+                soupiskaVolba.lastChild.setAttribute("data-nazev", volba.nazev);
+            }
+            soupiskaVolba.value = volba ? volba.id : "";
+        }
+
+        async function obnovSoupiskuVolby() {
+            const zeme = await zemeProSoupisku();
+            if (zeme) naplnSoupiskuVolby(alianceVMape(zeme));
+        }
+
+        function soupiskaHlaska(text) {
+            soupiskaInfo.textContent = text || "";
+            soupiskaInfo.style.display = text ? "block" : "none";
+        }
+
+        async function doplnSoupiskuDoListu() {
+            const volba = nactiSoupiskuVolbu();
+            if (!volba || !stav.data) return null;
+            const zeme = await zemeProSoupisku();
+            if (!zeme) {
+                soupiskaHlaska("Soupisku beru z mapy a ta se nenačetla.");
+                return null;
+            }
+            const soupiska = soupiskaAliance(zeme, volba.id);
+            if (!soupiska.length) {
+                soupiskaHlaska("„" + volba.nazev + "“ nemá v mapě žádnou zem.");
+                return null;
+            }
+            const v = doplnSoupisku(stav.data, soupiska);
+            if (v.pridano || v.opraveno) zmenaDat();
+            const co = [];
+            if (v.pridano) co.push("+" + v.pridano + " " + (v.pridano === 1 ? "hráč" : v.pridano < 5 ? "hráči" : "hráčů"));
+            if (v.opraveno) co.push("opraven počet zemí u " + v.opraveno);
+            if (v.nejde.length) co.push("nejde zapsat: " + v.nejde.join(", "));
+            soupiskaHlaska(volba.nazev + ": " + (co.length ? co.join(", ") : "beze změny"));
+            return v;
+        }
+
+        soupiskaVolba.onfocus = () => { obnovSoupiskuVolby(); };
+
+        soupiskaVolba.onchange = async () => {
+            const id = soupiskaVolba.value;
+            if (!id) {
+                ulozSoupiskuVolbu(null);
+                if (stav.data && (stav.data.hraci || []).length) {
+                    const pryc = odeberPrazdneHrace(stav.data);
+                    const zbylo = stav.data.hraci.length;
+                    if (pryc) { zmenaDat(); vykresli(); ulozHotovy(zpetnyText.value); }
+                    soupiskaHlaska((pryc ? "Z listu pryč " + pryc + " prázdných řádků hráčů." : "")
+                        + (zbylo ? " " + zbylo + " zůstává — mají útok nebo poznámku." : ""));
+                } else {
+                    soupiskaHlaska("");
+                }
+                return;
+            }
+            const opt = soupiskaVolba.options[soupiskaVolba.selectedIndex];
+            ulozSoupiskuVolbu({ id: id, nazev: (opt && opt.getAttribute("data-nazev")) || id });
+            if (stav.data) {
+                await doplnSoupiskuDoListu();
+                vykresli();
+                ulozHotovy(zpetnyText.value);
+            } else if (!vstup.value.trim()) {
+
+                tlacitko.click();
+            } else {
+                soupiskaHlaska("Hráči se doplní po Přechroustat.");
+            }
+        };
+
+        naplnSoupiskuVolby(null);
 
         function nactiHlidani() {
             try {
@@ -8424,6 +8945,7 @@ if (!window.DarkElfUtils) {
             stav.utoky = utoky;
 
             stav.mojeSK = mojeSKZeSeznamu(cast, hlavicka);
+            if (zeme) naplnSoupiskuVolby(alianceVMape(zeme));
             konecMereni();
         }
 
@@ -8536,10 +9058,20 @@ if (!window.DarkElfUtils) {
             e.preventDefault();
 
             if (!vstup.value.trim()) {
-                stavKouzleni.textContent = "Vlep nejdřív magic list — prázdné pole nechroustám.";
-                stavKouzleni.style.display = "block";
-                vstup.focus();
-                return;
+                if (!nactiSoupiskuVolbu()) {
+                    stavKouzleni.textContent = "Vlep nejdřív magic list — prázdné pole nechroustám.";
+                    stavKouzleni.style.display = "block";
+                    vstup.focus();
+                    return;
+                }
+                if (stav.data) {
+                    await nactiPodklady();
+                    await doplnSoupiskuDoListu();
+                    vykresli();
+                    ulozHotovy(zpetnyText.value);
+                    return;
+                }
+                vstup.value = nactiHotovy() || hlavickaDnes();
             }
 
             try { localStorage.setItem(odecLigaKlic("ml"), vstup.value); } catch (er) {}
@@ -8558,6 +9090,7 @@ if (!window.DarkElfUtils) {
                 const cil = stav.data.sekce[0] || (stav.data.sekce[0] = { nazev: "", radky: [] });
                 pribyle.forEach(r => cil.radky.push(r));
             }
+            await doplnSoupiskuDoListu();
             presunHotove();
             vykresli();
 

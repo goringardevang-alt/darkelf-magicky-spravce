@@ -289,6 +289,12 @@ konikPD - 15 - /Arratan,Úrodné pláně/ - nespa od Kaprika
 Jméno, počet zemí, mezi lomítky země, **kam jde útok**, a za poslední pomlčkou
 volný text, který si aliance píše sama.
 
+Od verze 1.67 to umí i správce sám, a to pro **kteroukoli alianci v lize**:
+pod tlačítkem Přechroustat je roletka **Soupiska**. Vyber v ní alianci a její
+hráči se do listu doplní podle mapy. Kdo už v listu je, tomu se opraví jen počet
+zemí, útok mezi lomítky i poznámka mu zůstanou. Volba **vypnuto** odebere jen
+hráče, u kterých nic dopsaného není.
+
 **Když takový řádek v listu je**, objeví se v přehledu nahoře blok
 **„Kouzlení na hráče"**. Bez něj se nic nemění a přehled vypadá jako vždycky.
 
