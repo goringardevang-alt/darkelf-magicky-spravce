@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dark Elf - Magický správce
 // @namespace    https://github.com/goringardevang-alt/darkelf-magicky-spravce
-// @version      1.68
+// @version      1.69
 // @description  Magic list pro darkelf.cz: přečte ho, zkontroluje MO a šance podle tvé SK, naloží dávku do kouzlení, spočítá manu a hlídá, co se doopravdy seslalo. Vše v jednom souboru.
 // @author       Gorin & Claude Opus 5 (základ: Noxtrip)
 // @match        *://*.darkelf.cz/*
@@ -13,7 +13,7 @@
 // ==/UserScript==
 
 // ─────────────────────────────────────────────────────────────
-// Dark Elf - Magický správce v1.68   (Core Utils v2.52 uvnitř)
+// Dark Elf - Magický správce v1.69   (Core Utils v2.54 uvnitř)
 //
 // Základ: magický skript od Noxtripa.
 // Přepsal a rozšířil Claude Opus 5 ve spolupráci s Gorinem.
@@ -27,7 +27,7 @@ if (!window.DarkElfUtils) {
     'use strict';
 
     window.DarkElfUtils = {
-        VERSION: '2.52',
+        VERSION: '2.54',
 
         getLeague: function() {
             const isValid = (val) => val && val !== '0' && val.toLowerCase() !== 'default' && val !== '';
@@ -1112,7 +1112,8 @@ if (!window.DarkElfUtils) {
             if (!el) {
                 el = document.createElement('div');
                 el.id = 'de-net-indicator';
-                el.style.cssText = 'position:fixed;right:6px;bottom:6px;z-index:2147483647;'
+
+                el.style.cssText = 'position:fixed;right:6px;bottom:6px;left:auto;top:auto;width:auto;height:auto;z-index:2147483647;'
                     + 'background:rgba(20,10,0,0.92);border:1px solid #b8860b;border-radius:4px;'
                     + 'color:#ffcc44;font:bold 11px sans-serif;padding:4px 8px;pointer-events:none;'
                     + 'box-shadow:0 2px 8px rgba(0,0,0,0.6);white-space:nowrap;display:none;';
@@ -2243,10 +2244,10 @@ if (!window.DarkElfUtils) {
         function stredZeme(id) {
             const m = mapa(), land = document.getElementById('x' + id);
             if (!m || !land) return null;
-            const a = m.getBoundingClientRect(), r = land.getBoundingClientRect();
+            const a = m.getBoundingClientRect(), r = land.getBoundingClientRect(), z = +m.style.zoom || 1;
             return {
-                x: r.left - a.left - m.clientLeft + m.scrollLeft + r.width / 2,
-                y: r.top - a.top - m.clientTop + m.scrollTop + r.height / 2,
+                x: (r.left - a.left + r.width / 2) / z - m.clientLeft + m.scrollLeft,
+                y: (r.top - a.top + r.height / 2) / z - m.clientTop + m.scrollTop,
             };
         }
 
