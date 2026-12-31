@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dark Elf - Magický správce
 // @namespace    https://github.com/goringardevang-alt/darkelf-magicky-spravce
-// @version      1.69
+// @version      1.80
 // @description  Magic list pro darkelf.cz: přečte ho, zkontroluje MO a šance podle tvé SK, naloží dávku do kouzlení, spočítá manu a hlídá, co se doopravdy seslalo. Vše v jednom souboru.
 // @author       Gorin & Claude Opus 5 (základ: Noxtrip)
 // @match        *://*.darkelf.cz/*
@@ -13,7 +13,7 @@
 // ==/UserScript==
 
 // ─────────────────────────────────────────────────────────────
-// Dark Elf - Magický správce v1.69   (Core Utils v2.54 uvnitř)
+// Dark Elf - Magický správce v1.80   (Core Utils v2.55 uvnitř)
 //
 // Základ: magický skript od Noxtripa.
 // Přepsal a rozšířil Claude Opus 5 ve spolupráci s Gorinem.
@@ -27,7 +27,7 @@ if (!window.DarkElfUtils) {
     'use strict';
 
     window.DarkElfUtils = {
-        VERSION: '2.54',
+        VERSION: '2.55',
 
         getLeague: function() {
             const isValid = (val) => val && val !== '0' && val.toLowerCase() !== 'default' && val !== '';
@@ -3164,11 +3164,11 @@ if (!window.DarkElfUtils) {
         return vysledek;
     }
 
-    function odeberPrazdneHrace(data) {
+    function odeberPrazdneHrace(data, jmena) {
         if (!data || !data.hraci) return 0;
-        const pred = data.hraci.length;
+        const pred = data.hraci.length, jen = jmena ? jmena.map(normalizeText) : null;
         data.hraci = data.hraci.filter(h =>
-            (h.mimo || []).length || h.poznamka || (h.dopisky || []).length);
+            (jen && jen.indexOf(normalizeText(h.jmeno)) === -1) || (h.mimo || []).length || h.poznamka || (h.dopisky || []).length);
         return pred - data.hraci.length;
     }
 
@@ -4315,18 +4315,37 @@ if (!window.DarkElfUtils) {
         const nic = { mo: 0, zdroj: "", popis: "" };
         if (typ !== "cervene" || !z) return nic;
 
-        const B = window.DarkElfUtils && window.DarkElfUtils.BuildingsAPI;
-        const stoji = (B && HAJ_STAV.stavby) ? B.ma(HAJ_STAV.stavby, z.id, B.HAJ) : null;
-        if (stoji === true) return { mo: 10, zdroj: "stavba", popis: "magický háj +10 (stojí v zemi)" };
-        if (stoji === false) return { mo: 0, zdroj: "stavba", popis: "" };
+        if (jeMojeZem(z)) return { mo: 0, zdroj: "moje", popis: "" };
 
         if (parseInt(z.id_rasa, 10) !== 10) return nic;
 
         const napsana = r && jmeno && (((r.moZeme || {})[normalizeText(jmeno)]) || r.mo);
-        if (z.private && napsana && !jeMojeZem(z)) {
+        if (z.private && napsana) {
             return { mo: 0, zdroj: "spojenec", popis: "háj nepočítám — MO napsal spojenec" };
         }
         return { mo: 10, zdroj: "predpoklad", popis: "magický háj +10 (entí zem)" };
+    }
+
+    function stojiHaj(z) {
+        const B = window.DarkElfUtils && window.DarkElfUtils.BuildingsAPI;
+        return !!(B && HAJ_STAV.stavby && z) && B.ma(HAJ_STAV.stavby, z.id, B.HAJ) === true;
+    }
+
+    function hajeKZbourani(data, cast, idx, idxId) {
+        const S = window.DarkElfUtils.Spells, out = {}, HAJ = 10;
+        const cervene = nazev => (S.LIST[nazev] || {}).typ === "cervene";
+        const pridej = z => out[z.id] || (out[z.id] = { zeme: z.zeme, id: z.id, slabe: [] });
+        ((data && data.sekce) || []).forEach(sek => sek.radky.forEach(r => {
+            if (!r.kouzlo || !variantyRadku(r).some(cervene)) return;
+            r.zeme.forEach(j => { const z = idx[normalizeText(j)]; if (z && stojiHaj(z)) pridej(z); });
+        }));
+        ((cast && cast.kouzla) || []).forEach(k => {
+            const z = idxId ? idxId[k.zemeId] : null;
+            if (!z || k.typ !== "cervene" || !stojiHaj(z)) return;
+            const zaznam = pridej(z), mo = moZeme(z).mo || 0;
+            if (k.sila > mo && k.sila <= mo + HAJ) zaznam.slabe.push(k.sila);
+        });
+        return Object.keys(out).map(id => out[id]);
     }
 
     function escapeRe(t) {
@@ -4515,6 +4534,43 @@ if (!window.DarkElfUtils) {
         return !!(r && (r.skmax || r.skMin)) && !hlidaPodleMO(r, volby);
     }
 
+    function procMO(stav, haj, presne, nadhodnoceno) {
+        const vety = [];
+        if (stav.neutralka) {
+            vety.push(nadhodnoceno ? "Neobsazená země má menší obranu, než je v listu. Stačí slabší kouzlo."
+                                   : "Neobsazená země, obranu jsem spočítal z jejích mágů a domů.");
+        } else {
+            if (stav.vez && stav.vez.magMul > 1) vety.push("Stojí tam " + stav.vez.cz + (presne ? "." : " a je v ní vojsko, dohodou bereme aspoň tolik."));
+            else if (stav.vez && stav.vez.magAdd) vety.push("Stojí tam " + stav.vez.cz + " (+" + stav.vez.magAdd + ").");
+            if (stav.zdroj === "private" && stav.magu) vety.push("Doma jsou mágové.");
+            if (stav.hrdina) vety.push("Brání tam hrdina s magickou obranou.");
+        }
+        if (haj) vety.push("Počítám s magickým hájem (+10 proti červeným kouzlům).");
+        return vety.join(" ") || "Podle mapy.";
+    }
+
+    function skupinyMO(nesedi) {
+        const BARVY = ["#ffe500", "#00e5ff", "#ff7ad9", "#7dff6a", "#ffa040", "#c9a0ff"];
+        const cislo = mo => (mo && /^MO/.test(mo)) ? mo.replace(/^MO/, "") : "0";
+        const podle = {}, poradi = [];
+        nesedi.forEach(n => {
+            const r = n.radek, S = window.DarkElfUtils.Spells;
+            const kouzlo = (r.nasobek > 1 ? r.nasobek + "×" : "") + variantyRadku(r).map(x => S.zkratka(x)).join("/");
+            const klic = [kouzlo, r.kat, cislo(n.vListu), n.proc].join("|");
+            if (!podle[klic]) {
+                podle[klic] = { klic: klic, barva: BARVY[poradi.length % BARVY.length], kouzlo: kouzlo, kat: r.kat || "",
+                                zListu: cislo(n.vListu), proc: n.proc, nalezy: [] };
+                poradi.push(podle[klic]);
+            }
+            podle[klic].nalezy.push(n);
+        });
+        poradi.forEach(g => {
+            const cile = g.nalezy.map(n => n.mapa), od = Math.min.apply(null, cile), kam = Math.max.apply(null, cile);
+            g.na = (od === kam) ? cislo(g.nalezy[0].navrh) : od + " až " + kam;
+        });
+        return poradi;
+    }
+
     function kontrolaMO(data, idx, den, volby) {
         const nesedi = [], neznameZeme = [], neovereno = [];
         let ok = 0;
@@ -4568,6 +4624,7 @@ if (!window.DarkElfUtils) {
                                       ent: haj > 0,
                                       smer: nadhodnoceno ? "nad" : "pod",
                                       duvod: vezPopis + bezVojskaPopis,
+                                      proc: procMO(stav, haj, presne, nadhodnoceno),
                                       popis: vezPopis + (stav.neutralka
                                           ? (" → MO je " + cekano
                                              + (nadhodnoceno ? ", v listu je víc (zbytečná mana)" : ""))
@@ -5690,37 +5747,46 @@ if (!window.DarkElfUtils) {
         return { nazev: r.kouzlo.nazev, typ: r.kouzlo.typ, seznam: [] };
     }
 
-    function jizZakouzlenoVPlanu(data, cast, idx) {
+    function prideleniSeslani(data, cast, idx) {
         const seslani = seslaniPodleZeme(cast);
 
         const zbyva = {};
         Object.keys(seslani).forEach(k => {
             zbyva[k] = seslani[k].slice().sort((a, b) => b.sila - a.sila);
         });
-
-        const nalezy = [];
-        poradiSpotreby(data).forEach(polozka => {
-            const r = polozka.r, sek = polozka.sek;
-            if (r.kat === KAT_ZAKOUZLENO) return;
+        const poradi = poradiSpotreby(data).map((p, i) => Object.assign({ i: i }, p));
+        const vaha = p => (p.kat === KAT_ZAKOUZLENO) ? 0 : (p.kat === KAT_JISTOTA) ? 1 : 2;
+        const out = [];
+        poradi.slice().sort((a, b) => (vaha(a) - vaha(b)) || (a.i - b.i)).forEach(p => {
+            const r = p.r;
             r.zeme.forEach(jmeno => {
                 const z = idx[normalizeText(jmeno)];
                 if (!z) return;
                 const varianta = seslaniProRadek(zbyva, z.id, r);
-                const pool = varianta.seznam;
-                if (!pool.length) return;
 
                 const potreba = (r.hotovo || 0) + (r.nasobek || 1);
-                const vzato = pool.splice(0, potreba);
-
-                const pozadavek = (pozadavekZeme(r, jmeno) || { min: 0 }).min;
-                const proslo = vzato.filter(k => projdeObranou(k.sila, pozadavek, varianta.typ));
-
-                const nej = vzato.reduce((a, b) => (b.sila > a.sila ? b : a));
-                nalezy.push({ zeme: jmeno, id: z.id, kouzlo: varianta.nazev,
-                              kouzlic: nej.kouzlic, sila: nej.sila,
-                              pocet: proslo.length, potreba: potreba,
-                              radek: r, sekce: sek });
+                out.push({ i: p.i, kat: p.kat, radek: r, sekce: p.sek, zeme: jmeno, id: z.id,
+                           kouzlo: varianta.nazev, typ: varianta.typ, potreba: potreba,
+                           vzato: varianta.seznam.splice(0, potreba) });
             });
+        });
+        out.sort((a, b) => a.i - b.i);
+        return { prideleno: out, zbyva: zbyva };
+    }
+
+    function jizZakouzlenoVPlanu(data, cast, idx) {
+        const nalezy = [];
+        prideleniSeslani(data, cast, idx).prideleno.forEach(p => {
+            if (p.radek.kat === KAT_ZAKOUZLENO || !p.vzato.length) return;
+
+            const pozadavek = (pozadavekZeme(p.radek, p.zeme) || { min: 0 }).min;
+            const proslo = p.vzato.filter(k => projdeObranou(k.sila, pozadavek, p.typ));
+
+            const nej = p.vzato.reduce((a, b) => (b.sila > a.sila ? b : a));
+            nalezy.push({ zeme: p.zeme, id: p.id, kouzlo: p.kouzlo,
+                          kouzlic: nej.kouzlic, sila: nej.sila,
+                          pocet: proslo.length, potreba: p.potreba,
+                          radek: p.radek, sekce: p.sekce });
         });
         return nalezy;
     }
@@ -5839,6 +5905,15 @@ if (!window.DarkElfUtils) {
                 JSON.stringify({ datum: dnesniDatum(), klice: r }));
         } catch (e) {}
     }
+
+    function nactiHlidani() {
+        try {
+            const u = JSON.parse(localStorage.getItem(odecLigaKlic("ml_hlidat")));
+            if (!u || u.datum !== dnesniDatum()) return {};
+            return u.volby || {};
+        } catch (e) { return {}; }
+    }
+
     function klicOsy(n) {
         return n.id + "|" + n.kouzlo + "|" + n.osa;
     }
@@ -5851,12 +5926,12 @@ if (!window.DarkElfUtils) {
     function nactiSoupiskuVolbu() {
         try {
             const u = JSON.parse(localStorage.getItem(odecLigaKlic("soupiska")));
-            return u && u.id ? u : null;
-        } catch (e) { return null; }
+            return (Array.isArray(u) ? u : [u]).filter(a => a && a.id);
+        } catch (e) { return []; }
     }
     function ulozSoupiskuVolbu(v) {
         try {
-            if (v) localStorage.setItem(odecLigaKlic("soupiska"), JSON.stringify(v));
+            if (v && v.length) localStorage.setItem(odecLigaKlic("soupiska"), JSON.stringify(v));
             else localStorage.removeItem(odecLigaKlic("soupiska"));
         } catch (e) { }
     }
@@ -6365,20 +6440,46 @@ if (!window.DarkElfUtils) {
         smazat.title = "Smazat načtený ML a začít nanovo";
         smazat.style.cssText = "margin:6px 0 4px 4px;padding:3px 8px;cursor:pointer;";
 
-        const soupiskaRadek = document.createElement("div");
-        soupiskaRadek.style.cssText = "font-size:11px;color:#aa88dd;margin:0 0 4px 0;";
-        soupiskaRadek.appendChild(document.createTextNode("Soupiska: "));
-        const soupiskaVolba = document.createElement("select");
-        soupiskaVolba.id = "ml_soupiska";
-        soupiskaVolba.style.cssText = "font-size:10px;max-width:75%;background-color:transparent;"
-            + "color:#BB7755;border:1px solid #555;";
-        soupiskaVolba.title = "Hráči vybrané aliance se při Přechroustat doplní do listu "
-            + "(jméno - počet zemí - // -), jako to dělá tlačítko na stránce Aliance.";
-        soupiskaRadek.appendChild(soupiskaVolba);
-        const soupiskaInfo = document.createElement("div");
-        soupiskaInfo.id = "ml_soupiska_info";
-        soupiskaInfo.style.cssText = "color:#888;display:none;";
-        soupiskaRadek.appendChild(soupiskaInfo);
+        const rozbalovaci = (id, titulek) => {
+            const radek = document.createElement("div");
+            radek.style.cssText = "font-size:11px;color:#aa88dd;margin:0 0 4px 0;";
+            const nadpis = document.createElement("a");
+            nadpis.href = "#";
+            nadpis.title = titulek;
+            nadpis.style.cssText = "color:#aa88dd;text-decoration:none;cursor:pointer;";
+            const seznam = document.createElement("div");
+            seznam.id = id;
+            seznam.style.cssText = "display:none;margin:2px auto;padding:3px 4px;max-width:210px;max-height:150px;overflow-y:auto;"
+                + "text-align:left;border:1px solid #553311;";
+            const info = document.createElement("div");
+            info.id = id + "_info";
+            info.style.cssText = "color:#888;display:none;";
+            radek.appendChild(nadpis);
+            radek.appendChild(seznam);
+            radek.appendChild(info);
+            return { radek: radek, nadpis: nadpis, seznam: seznam, info: info, otevreny: () => seznam.style.display !== "none" };
+        };
+        const zaskrtavatko = (kam, data, hodnota, zapnuto, text, barva, naZmenu) => {
+            const l = document.createElement("label");
+            l.style.cssText = "display:block;margin:1px 0;cursor:pointer;color:" + barva + ";";
+            const c = document.createElement("input");
+            c.type = "checkbox";
+            c.checked = zapnuto;
+            c.setAttribute(data, hodnota);
+            c.style.cssText = "margin:0 4px 0 0;vertical-align:middle;";
+            c.onchange = () => naZmenu(c.checked);
+            l.appendChild(c);
+            l.appendChild(document.createTextNode(text));
+            kam.appendChild(l);
+        };
+
+        const soupiska = rozbalovaci("ml_soupiska", "Hráči zaškrtnutých aliancí se při Přechroustat doplní do listu "
+            + "(jméno - počet zemí - // -), jako to dělá tlačítko na stránce Aliance.");
+        const soupiskaRadek = soupiska.radek, soupiskaInfo = soupiska.info;
+
+        const mirBox = rozbalovaci("ml_miry", "Cizí hráči, se kterými má přihlášený účet společnou hranici. Zaškrtni ty, se kterými má domluvený mír, další se přidá dole. "
+            + "Každý účet má vlastní seznam. "
+            + "Země zaškrtnutých se nenaloží k červenému kouzlu a na mapě se nepočítají jako nepřítel.");
 
         const vystup = document.createElement("div");
         vystup.id = "ml_vystup";
@@ -6406,6 +6507,7 @@ if (!window.DarkElfUtils) {
         telo.appendChild(obnovit);
         telo.appendChild(smazat);
         telo.appendChild(soupiskaRadek);
+        telo.appendChild(mirBox.radek);
         telo.appendChild(vystup);
         telo.appendChild(zpetnyText);
         telo.appendChild(kopirovat);
@@ -6421,7 +6523,7 @@ if (!window.DarkElfUtils) {
             const skryto = telo.style.display === "none";
             telo.style.display = skryto ? "block" : "none";
             hlavicka.textContent = (skryto ? "▾" : "▸") + " Přehled magic listu";
-            if (skryto) { obnovUlozene(); obnovSoupiskuVolby(); }
+            if (skryto) { obnovUlozene(); obnovSoupiskuVolby(); obnovMiry(); }
         };
 
         kopirovat.onclick = (e) => {
@@ -6443,7 +6545,7 @@ if (!window.DarkElfUtils) {
         const stav = { data: null, sleva: { nejlepsi: 0, moje: 0, dostupne: false }, idx: null, idxId: null,
                        hraci: null, cast: null, mojeSK: null, zeme: null, hlavicka: null,
                        hracRozbalen: null, naHraceSbaleno: nactiNaHraceSbaleno(),
-                       davka: null,
+                       davka: null, moRozbaleno: {},
                        davkaHrace: null,
                        rozhodnuti: nactiRozhodnuti(), rozhodnutiOs: nactiRozhodnutiOs(),
                        rucni: null, presunuto: [],
@@ -6470,27 +6572,19 @@ if (!window.DarkElfUtils) {
         }
 
         function naplnSoupiskuVolby(aliance) {
-            const volba = nactiSoupiskuVolbu();
-            const moje = mojeAliance();
-            soupiskaVolba.innerHTML = "";
-            const pridej = (hodnota, text) => {
-                const o = document.createElement("option");
-                o.value = hodnota;
-                o.textContent = text;
-                soupiskaVolba.appendChild(o);
-            };
-            pridej("", "vypnuto");
+            const volba = nactiSoupiskuVolbu(), moje = mojeAliance();
+            const vybrana = id => volba.some(a => a.id === id);
+            soupiska.nadpis.textContent = "Soupiska: " + (volba.length ? volba.map(a => a.nazev).join(", ") : "vypnuto")
+                + (soupiska.otevreny() ? " ▴" : " ▾");
+            const posun = soupiska.seznam.scrollTop;
+            soupiska.seznam.textContent = "";
             const seznam = aliance || [];
-            seznam.forEach(a => {
-                pridej(a.id, a.nazev + (a.id === moje ? " (moje)" : "") + " · " + a.hracu);
-                soupiskaVolba.lastChild.setAttribute("data-nazev", a.nazev);
-            });
+            seznam.forEach(a => zaskrtavatko(soupiska.seznam, "data-aliance", a.id, vybrana(a.id),
+                a.nazev + (a.id === moje ? " (moje)" : "") + " · " + a.hracu, "#BB7755", ano => zmenSoupisku(a, ano)));
 
-            if (volba && !seznam.some(a => a.id === volba.id)) {
-                pridej(volba.id, volba.nazev + (aliance ? " (není v mapě)" : ""));
-                soupiskaVolba.lastChild.setAttribute("data-nazev", volba.nazev);
-            }
-            soupiskaVolba.value = volba ? volba.id : "";
+            volba.filter(v => !seznam.some(a => a.id === v.id)).forEach(v => zaskrtavatko(soupiska.seznam, "data-aliance", v.id, true,
+                v.nazev + (aliance ? " (není v mapě)" : ""), "#777", ano => zmenSoupisku(v, ano)));
+            soupiska.seznam.scrollTop = posun;
         }
 
         async function obnovSoupiskuVolby() {
@@ -6505,46 +6599,48 @@ if (!window.DarkElfUtils) {
 
         async function doplnSoupiskuDoListu() {
             const volba = nactiSoupiskuVolbu();
-            if (!volba || !stav.data) return null;
+            if (!volba.length || !stav.data) return;
             const zeme = await zemeProSoupisku();
             if (!zeme) {
                 soupiskaHlaska("Soupisku beru z mapy a ta se nenačetla.");
-                return null;
-            }
-            const soupiska = soupiskaAliance(zeme, volba.id);
-            if (!soupiska.length) {
-                soupiskaHlaska("„" + volba.nazev + "“ nemá v mapě žádnou zem.");
-                return null;
-            }
-            const v = doplnSoupisku(stav.data, soupiska);
-            if (v.pridano || v.opraveno) zmenaDat();
-            const co = [];
-            if (v.pridano) co.push("+" + v.pridano + " " + (v.pridano === 1 ? "hráč" : v.pridano < 5 ? "hráči" : "hráčů"));
-            if (v.opraveno) co.push("opraven počet zemí u " + v.opraveno);
-            if (v.nejde.length) co.push("nejde zapsat: " + v.nejde.join(", "));
-            soupiskaHlaska(volba.nazev + ": " + (co.length ? co.join(", ") : "beze změny"));
-            return v;
-        }
-
-        soupiskaVolba.onfocus = () => { obnovSoupiskuVolby(); };
-
-        soupiskaVolba.onchange = async () => {
-            const id = soupiskaVolba.value;
-            if (!id) {
-                ulozSoupiskuVolbu(null);
-                if (stav.data && (stav.data.hraci || []).length) {
-                    const pryc = odeberPrazdneHrace(stav.data);
-                    const zbylo = stav.data.hraci.length;
-                    if (pryc) { zmenaDat(); vykresli(); ulozHotovy(zpetnyText.value); }
-                    soupiskaHlaska((pryc ? "Z listu pryč " + pryc + " prázdných řádků hráčů." : "")
-                        + (zbylo ? " " + zbylo + " zůstává — mají útok nebo poznámku." : ""));
-                } else {
-                    soupiskaHlaska("");
-                }
                 return;
             }
-            const opt = soupiskaVolba.options[soupiskaVolba.selectedIndex];
-            ulozSoupiskuVolbu({ id: id, nazev: (opt && opt.getAttribute("data-nazev")) || id });
+            soupiskaHlaska(volba.map(a => {
+                const hraci = soupiskaAliance(zeme, a.id);
+                if (!hraci.length) return "„" + a.nazev + "“ nemá v mapě žádnou zem.";
+                const v = doplnSoupisku(stav.data, hraci), co = [];
+                if (v.pridano || v.opraveno) zmenaDat();
+                if (v.pridano) co.push("+" + v.pridano + " " + (v.pridano === 1 ? "hráč" : v.pridano < 5 ? "hráči" : "hráčů"));
+                if (v.opraveno) co.push("opraven počet zemí u " + v.opraveno);
+                if (v.nejde.length) co.push("nejde zapsat: " + v.nejde.join(", "));
+                return a.nazev + ": " + (co.length ? co.join(", ") : "beze změny");
+            }).join("\n"));
+        }
+
+        soupiskaInfo.style.whiteSpace = "pre-line";
+        soupiska.nadpis.onclick = (e) => {
+            e.preventDefault();
+            soupiska.seznam.style.display = soupiska.otevreny() ? "none" : "block";
+            naplnSoupiskuVolby(null);
+            obnovSoupiskuVolby();
+        };
+
+        async function zmenSoupisku(aliance, ano) {
+            const volba = nactiSoupiskuVolbu().filter(a => a.id !== aliance.id);
+            if (ano) volba.push({ id: aliance.id, nazev: aliance.nazev });
+            ulozSoupiskuVolbu(volba);
+            const zeme = await zemeProSoupisku();
+            naplnSoupiskuVolby(zeme ? alianceVMape(zeme) : null);
+            if (!ano) {
+                if (!stav.data || !(stav.data.hraci || []).length) { soupiskaHlaska(""); return; }
+
+                const pryc = odeberPrazdneHrace(stav.data, volba.length ? soupiskaAliance(zeme, aliance.id).map(h => h.jmeno) : null);
+                const zbylo = stav.data.hraci.length;
+                if (pryc) { zmenaDat(); vykresli(); ulozHotovy(zpetnyText.value); }
+                soupiskaHlaska((pryc ? "Z listu pryč " + pryc + " prázdných řádků hráčů." : "")
+                    + (zbylo && !volba.length ? " " + zbylo + " zůstává — mají útok nebo poznámku." : ""));
+                return;
+            }
             if (stav.data) {
                 await doplnSoupiskuDoListu();
                 vykresli();
@@ -6555,17 +6651,91 @@ if (!window.DarkElfUtils) {
             } else {
                 soupiskaHlaska("Hráči se doplní po Přechroustat.");
             }
+        }
+
+        const hlavickaMapy = () => {
+            try { return stav.hlavicka || window.DarkElfUtils.MapAPI.getHeader(); } catch (e) { return null; }
         };
+        const mojeMiry = () => nactiMiry(hlavickaMapy());
+
+        const jmenoUctu = (ja) => (ja && (ja.hrac || ((stav.zeme || []).filter(z => String(z.id_hrac) === String(ja.id_hrace))[0] || {}).hrac)) || "";
+        function poZmeneMiru() {
+            kresliMiry();
+            if (stav.data) vykresli();
+            prekresliFormular("");
+        }
+
+        function kresliMiry() {
+            const ja = hlavickaMapy(), zapsane = zapsaneMiry(ja), miry = zapsane || {}, sousedi = stav.sousedi, jmeno = jmenoUctu(ja);
+            mirBox.nadpis.textContent = "Míry" + (jmeno ? " · " + jmeno : "") + ": " + (zapsane ? Object.keys(miry).length : "nevyplněné")
+                + (mirBox.otevreny() ? " ▴" : " ▾");
+            mirBox.nadpis.style.color = (zapsane || !ja) ? "#aa88dd" : "#ffaa33";
+            const posun = mirBox.seznam.scrollTop;
+            mirBox.seznam.textContent = "";
+            const T = (window.DarkElfUtils.TreatiesAPI || {}).TreatyTypes || {};
+            const radek = (h, popis, barva) => zaskrtavatko(mirBox.seznam, "data-mir", h.id, !!miry[h.id], h.hrac + " · " + popis,
+                miry[h.id] ? "#88bb66" : barva, ano => { ulozMir(ja, h.id, h.hrac, ano); poZmeneMiru(); });
+            (sousedi || []).forEach(h => {
+                const smlouva = h.valka ? "válka" : ((T[h.smlouva] || {}).cz || "bez smlouvy").toLowerCase();
+                radek(h, smlouva + " · " + h.hranic + "×", h.valka ? "#ff8866" : "#BB7755");
+            });
+            if (sousedi && !sousedi.length) mirBox.seznam.appendChild(document.createTextNode("Žádný cizí soused."));
+
+            const jeSoused = id => (sousedi || []).some(h => h.id === String(id));
+            Object.keys(miry).filter(id => !jeSoused(id)).sort((a, b) => miry[a].localeCompare(miry[b], "cs"))
+                .forEach(id => radek({ id: id, hrac: miry[id] }, sousedi ? "nesousedí" : "mír", "#BB7755"));
+            const dalsi = {};
+            (stav.zeme || []).forEach(z => { if (z.hrac && z.id_hrac != null && ja && !jeNaseZem(z, ja) && !miry[z.id_hrac] && !jeSoused(z.id_hrac)) dalsi[z.id_hrac] = z.hrac; });
+            const ids = Object.keys(dalsi).sort((a, b) => dalsi[a].localeCompare(dalsi[b], "cs"));
+            if (ids.length) {
+                const s = document.createElement("select");
+                s.id = "ml_mir_dalsi";
+                s.style.cssText = "width:100%;margin-top:4px;font-size:11px;";
+                s.appendChild(new Option("+ přidat dalšího hráče…", ""));
+                ids.forEach(id => s.appendChild(new Option(dalsi[id], id)));
+                s.onchange = () => { if (s.value) { ulozMir(ja, s.value, dalsi[s.value], true); poZmeneMiru(); } };
+                mirBox.seznam.appendChild(s);
+            }
+            if (ja && !zapsane) {
+                const a = document.createElement("a");
+                a.href = "#";
+                a.setAttribute("data-akce", "mir-zadny");
+                a.textContent = "✓ Žádný mír nemá";
+                a.style.cssText = "display:block;margin-top:4px;color:#ffaa33;";
+                a.onclick = (e) => { e.preventDefault(); ulozMir(ja); poZmeneMiru(); };
+                mirBox.seznam.appendChild(a);
+            }
+            mirBox.seznam.scrollTop = posun;
+        }
+
+        async function obnovMiry() {
+            const U = window.DarkElfUtils;
+            const zeme = await zemeProSoupisku(), ja = hlavickaMapy();
+            let smlouvy = null;
+            try { smlouvy = U.TreatiesAPI ? await U.TreatiesAPI.fetch() : null; } catch (e) { smlouvy = null; }
+            stav.sousedi = (zeme && ja && smlouvy)
+                ? sousedniHraci(sousedeZeSmluv(smlouvy), zeme, indexZemiPodleId(zeme), ja) : null;
+            mirBox.info.textContent = stav.sousedi ? "" : "Smlouvy nebo mapa se nenačetly, sousedy neznám.";
+            mirBox.info.style.display = (mirBox.otevreny() && !stav.sousedi) ? "block" : "none";
+            kresliMiry();
+        }
+
+        mirBox.nadpis.onclick = (e) => {
+            e.preventDefault();
+            mirBox.seznam.style.display = mirBox.otevreny() ? "none" : "block";
+            kresliMiry();
+            if (mirBox.otevreny()) obnovMiry(); else mirBox.info.style.display = "none";
+        };
+        kresliMiry();
+
+        function bezMiru(r) {
+            const mir = (r.kouzlo && r.kouzlo.typ === "cervene") ? zemeSMirem(r.zeme, stav.idx, mojeMiry()) : [];
+            const jmena = mir.map(x => x.zeme);
+            return { zeme: r.zeme.filter(z => jmena.indexOf(z) === -1), vynechano: mir };
+        }
+        const vypisMiru = mir => mir.map(x => skAttrSafe(x.zeme) + " (" + skAttrSafe(x.hrac) + ")").join(", ");
 
         naplnSoupiskuVolby(null);
-
-        function nactiHlidani() {
-            try {
-                const u = JSON.parse(localStorage.getItem(odecLigaKlic("ml_hlidat")));
-                if (!u || u.datum !== dnesniDatum()) return {};
-                return u.volby || {};
-            } catch (e) { return {}; }
-        }
 
         function ulozHlidani(volby) {
             try {
@@ -6730,6 +6900,40 @@ if (!window.DarkElfUtils) {
             otevriOknoTed();
         }
 
+        function vykresliHaje(kam) {
+            if (!stav.idx || !stav.data) return;
+            const haje = hajeKZbourani(stav.data, stav.cast, stav.idx, stav.idxId);
+            const klic = "haj|" + haje.map(h => h.id).sort().join(",");
+            if (!haje.length || nactiIgnor()[klic]) return;
+            const d = document.createElement("div");
+            d.id = "ml_haje";
+            d.style.cssText = "margin-top:6px;padding:3px 5px;border-left:3px solid #66aa44;background:rgba(102,170,68,0.10);color:#a8d890;text-align:left;";
+            const slabe = haje.some(h => h.slabe.length);
+            d.title = "V těchhle tvých zemích stojí magický háj (+10 proti červeným kouzlům) a míří na ně červené kouzlo.\n"
+                + "Dokud ho nezbouráš, kouzla do síly 10 nad obranu se odrazí. List se kvůli tomu nemění.";
+            d.appendChild(document.createTextNode("🌳 Zbourej háj (" + haje.length + "): "));
+            haje.forEach((h, i) => {
+                if (i) d.appendChild(document.createTextNode(", "));
+                const a = odkazNaMapu(h.id);
+                a.textContent = h.zeme;
+                a.style.cssText = "color:" + (h.slabe.length ? "#ff8866" : "#a8d890") + ";text-decoration:underline dotted;";
+                if (h.slabe.length) a.title = "Letí sem kouzlo silou " + h.slabe.join(", ") + ", s hájem se odrazí.";
+                d.appendChild(a);
+            });
+            if (slabe) {
+                const s = document.createElement("div");
+                s.style.cssText = "color:#ff8866;";
+                s.textContent = "Na červeně napsané země už letí kouzlo, které se s hájem odrazí.";
+                d.appendChild(s);
+            }
+            kam.appendChild(sAkcemi(d, null, "", () => {
+                const k = nactiIgnor();
+                k[klic] = true;
+                ulozIgnor(k);
+                vykresli();
+            }, "haj"));
+        }
+
         function sAkcemi(d, naOk, okTitulek, naIgnor, akce) {
             const o = document.createElement("span");
             o.style.cssText = "display:block;flex:1 1 auto;min-width:0;";
@@ -6823,8 +7027,8 @@ if (!window.DarkElfUtils) {
             if (stav.idx && stav.data) {
                 out.push({
                     nadpis: "⚖ Kontrola MO proti mapě", barva: "#cc9944",
-                    napoveda: "✓ přepíše MO v listu, ✗ ignoruje do půlnoci. Do políčka "
-                              + "se dá napsat vlastní hodnota, prázdné = použije se návrh.",
+                    napoveda: "V listu je u těch zemí napsaná jiná obrana, než jakou ukazuje mapa. "
+                              + "Přepsat opraví list, Nechat to schová do půlnoci.",
                     kresli: (host) => vykresliKontroluMO(host)
                 });
             }
@@ -7203,7 +7407,15 @@ if (!window.DarkElfUtils) {
                             ev.preventDefault();
 
                             if (!vDavce && await uzZakouzleno(r)) return;
-                            const v = naklikniRadek(r, klicD);
+
+                            const mir = vDavce ? { zeme: r.zeme, vynechano: [] } : bezMiru(r);
+                            stav.mirVynechano = mir.vynechano.length ? { klic: klicD, radek: r, zeme: mir.vynechano } : null;
+                            if (!mir.zeme.length && mir.vynechano.length) {
+                                stavKouzleni.style.display = "block";
+                                stavKouzleni.innerHTML = hlaskaMiru();
+                                return;
+                            }
+                            const v = naklikniRadek(Object.assign({}, r, { zeme: mir.zeme }), klicD);
                             stavKouzleni.style.display = "block";
                             if (!v) {
                                 stavKouzleni.textContent = "Nenašel jsem herní formulář (roletky K1…K5).";
@@ -7236,6 +7448,14 @@ if (!window.DarkElfUtils) {
 
                     tdZ.appendChild(pocet);
                     tdZ.appendChild(cenaEl);
+                    const mirRadku = hotovo ? [] : bezMiru(r).vynechano;
+                    if (mirRadku.length) {
+                        const m = document.createElement("span");
+                        m.style.cssText = "color:#ff8866;cursor:help;";
+                        m.textContent = " · mír " + mirRadku.length;
+                        m.title = "Tady máš mír, k červenému kouzlu se nenaloží: " + mirRadku.map(x => x.zeme + " (" + x.hrac + ")").join(", ");
+                        tdZ.appendChild(m);
+                    }
 
                     tr.appendChild(tdK);
                     tr.appendChild(tdZ);
@@ -7288,6 +7508,7 @@ if (!window.DarkElfUtils) {
                    + " Sleva platí jen na žlutá kouzla.")
                 : "Alianční data nejsou načtená → cena je BEZ slevy.");
 
+            vykresliHaje(vystup);
             const nk = nalezyKVyrizeni();
             const cekaji = pocetKVyrizeni(nk);
 
@@ -8768,6 +8989,43 @@ if (!window.DarkElfUtils) {
             kam.appendChild(blok);
         }
 
+        function sVlastniMO(nalez, hodnota) {
+            const m = String(hodnota || "").trim().match(/^(?:mo\s*)?(\d+)(\+)?$/i);
+            if (m) nalez.navrh = "MO" + m[1] + (m[2] || "");
+            return nalez;
+        }
+
+        function mapaProMO() {
+            let nalezena = null;
+            vsechnyRamy().forEach(w => { try { if (w.deMlMapa && w.deMlMapa.kontrola) nalezena = w.deMlMapa; } catch (e) { } });
+            return nalezena;
+        }
+
+        const nevyrizeneMO = () => {
+            if (!stav.data || !stav.idx) return [];
+            const ign = nactiIgnor();
+            return kontrolaMO(stav.data, stav.idx, undefined, nactiHlidani()).nesedi.filter(n => !ign[klicNalezu("mo", n)]);
+        };
+
+        const klicProMapu = n => klicNalezu("mo", n) + "|" + stitekRadku(n.radek);
+        const vyridMO = (klice, jak) => {
+            jak(nevyrizeneMO().filter(n => klice.indexOf(klicProMapu(n)) > -1));
+            zmenaDat();
+            vykresli();
+            ulozHotovy(zpetnyText.value);
+        };
+        window.deKontrolaMO = {
+            skupiny: () => skupinyMO(nevyrizeneMO()).map(g => ({ klic: g.klic, barva: g.barva, kouzlo: g.kouzlo, kat: g.kat, zListu: g.zListu, proc: g.proc,
+                zeme: g.nalezy.map(n => ({ klic: klicProMapu(n), id: n.id, zeme: n.zeme, navrh: n.navrh.replace(/^MO/, "") })) })),
+            prepsat: (klice, hodnota) => vyridMO(klice, nalezy => opravMO(nalezy.map(n => sVlastniMO(n, hodnota)))),
+            nechat: (klice) => vyridMO(klice, nalezy => {
+                const ig = nactiIgnor();
+                nalezy.forEach(n => { ig[klicNalezu("mo", n)] = true; });
+                ulozIgnor(ig);
+            }),
+            okno: () => otevriOknoTed()
+        };
+
         function vykresliKontroluMO(kam) {
             const k = kontrolaMO(stav.data, stav.idx, undefined, nactiHlidani());
 
@@ -8779,15 +9037,6 @@ if (!window.DarkElfUtils) {
             const ignorovano = k.nesedi.length - nesedi.length;
             const pole = [];
 
-            const sVlastni = (n, vlastni) => {
-                const rucne = vlastni.value.trim();
-                if (rucne) {
-                    const m = rucne.match(/^(\d+)(\+)?$/) || rucne.match(/^mo\s*(\d+)(\+)?$/i);
-                    if (m) n.navrh = "MO" + m[1] + (m[2] || "");
-                }
-                return n;
-            };
-
             const shrnuti = document.createElement("div");
             shrnuti.style.cssText = "color:#999;";
             shrnuti.textContent = "Kontrola MO: " + k.ok + " sedí"
@@ -8795,40 +9044,99 @@ if (!window.DarkElfUtils) {
                 + (ignorovano ? " · " + ignorovano + " ignorováno" : "")
                 + (k.neovereno.length ? " · " + k.neovereno.length + " nelze ověřit" : "")
                 + (k.neznameZeme.length ? " · " + k.neznameZeme.length + " zemí neznám" : "");
+            const skupiny = skupinyMO(nesedi);
             blok.appendChild(sVse(shrnuti, nesedi.length,
                 "Přepsat MO u všech " + nesedi.length + " zemí — kde je vyplněné políčko, platí to číslo",
-                () => { opravMO(pole.map(v => sVlastni(v.nalez, v.vlastni))); poOpraveVOkne(); },
+                () => { opravMO(pole.map(v => sVlastniMO(v.nalez, v.vlastni.value))); poOpraveVOkne(); },
                 "mo-vse"));
 
-            nesedi.forEach(n => {
-                const radek = document.createElement("div");
-                radek.style.cssText = "margin:1px 0;color:#ff8866;";
-                radek.title = n.popis;
+            const tlacitkoMO = (text, akce, zelene, titulek, naKlik) => {
+                const a = document.createElement("a");
+                a.href = "#";
+                a.textContent = text;
+                a.title = titulek;
+                a.setAttribute("data-akce", akce);
+                a.style.cssText = "display:inline-block;margin:3px 5px 0 0;padding:1px 8px;border-radius:4px;text-decoration:none;cursor:pointer;"
+                    + (zelene ? "background:#1e4a16;border:1px solid #4a8a3a;color:#d8ffd0;" : "background:#3a1508;border:1px solid #7a3010;color:#e8d3a0;");
+                a.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); naKlik(); };
+                return a;
+            };
+            const mapa = mapaProMO();
+            if (mapa && skupiny.length > 1) {
+                blok.appendChild(tlacitkoMO("Ukázat všechny na mapě", "mo-mapa-vse", false, "Zakroužkuje země na mapě, potvrdit se dají rovnou tam",
+                    () => { zavriOkno(); mapa.kontrola(null); }));
+            }
 
-                const vlastni = document.createElement("input");
-                vlastni.type = "text";
-                vlastni.size = 3;
-                vlastni.placeholder = String(n.mapa);
-                vlastni.title = "Vlastní MO (jen číslo). Prázdné = použije se návrh " + n.navrh + ".";
-                vlastni.style.cssText = "width:26px;font-size:10px;margin-left:3px;"
-                    + "background:transparent;color:#ddd;border:1px solid #553311;";
-                pole.push({ nalez: n, vlastni: vlastni });
+            skupiny.forEach(g => {
+                const d = document.createElement("div"), pocet = g.nalezy.length;
+                d.style.cssText = "margin:6px 0 0 0;padding:5px 0 5px 8px;border-left:4px solid " + g.barva + ";";
+                const hlava = document.createElement("div");
+                const stitek = document.createElement("span");
+                stitek.style.cssText = "display:inline-block;background:" + g.barva + ";color:#000;font-weight:bold;border-radius:8px;padding:0 8px;margin-right:7px;";
+                stitek.textContent = "MO " + g.zListu + " → " + g.na;
+                hlava.appendChild(stitek);
+                const kolik = document.createElement("b");
+                kolik.style.color = "#ffc800";
+                kolik.textContent = pocet + (pocet === 1 ? " zem" : pocet < 5 ? " země" : " zemí");
+                hlava.appendChild(kolik);
+                hlava.appendChild(document.createTextNode(" · " + g.kouzlo + (g.kat ? ", " + g.kat : "")));
+                d.appendChild(hlava);
+                const proc = document.createElement("div");
+                proc.style.cssText = "color:#a08c68;";
+                proc.textContent = g.proc;
+                d.appendChild(proc);
 
-                if (n.id != null) radek.appendChild(odkazNaMapu(n.id));
-                const t = document.createElement("span");
-                t.textContent = n.zeme + " ";
+                const rozbaleno = pocet === 1 || !!stav.moRozbaleno[g.klic];
+                const mojePole = [];
+                if (!rozbaleno) {
+                    const jmena = document.createElement("div");
+                    jmena.style.color = "#ddd";
+                    jmena.textContent = g.nalezy.map(n => n.zeme + (/až/.test(g.na) ? " (" + n.navrh.replace(/^MO/, "") + ")" : "")).join(", ");
+                    d.appendChild(jmena);
+                }
 
-                const zmena = document.createElement("span");
-                zmena.style.cssText = "color:#cc9944;";
-                const zListu = (n.vListu && /^MO/.test(n.vListu)) ? n.vListu.replace(/^MO/, "") : "0";
-                zmena.textContent = " MO(" + zListu + "→" + n.navrh.replace(/^MO/, "") + ")";
-                radek.appendChild(t);
-                radek.appendChild(zmena);
-                radek.appendChild(vlastni);
-                blok.appendChild(sAkcemi(radek,
-                    () => { opravMO([sVlastni(n, vlastni)]); poOpraveVOkne(); },
-                    "Přepsat MO v listu — návrh " + n.navrh + ", nebo co je v políčku",
-                    () => ignoruj("mo", n), "mo"));
+                g.nalezy.forEach(n => {
+                    const vlastni = document.createElement("input");
+                    vlastni.type = "text";
+                    vlastni.size = 3;
+                    vlastni.placeholder = String(n.mapa);
+                    vlastni.title = "Vlastní MO (jen číslo). Prázdné = použije se návrh " + n.navrh + ".";
+                    vlastni.style.cssText = "width:30px;font-size:11px;margin-left:5px;background:transparent;color:#ddd;border:1px solid #553311;";
+                    pole.push({ nalez: n, vlastni: vlastni });
+                    mojePole.push({ nalez: n, vlastni: vlastni });
+                    if (!rozbaleno) return;
+                    const radek = document.createElement("div");
+                    radek.style.cssText = "margin:1px 0;color:#ff8866;";
+                    radek.title = n.popis;
+                    if (n.id != null) radek.appendChild(odkazNaMapu(n.id));
+                    radek.appendChild(document.createTextNode(n.zeme + " → " + n.navrh.replace(/^MO/, "")));
+                    radek.appendChild(vlastni);
+                    d.appendChild(sAkcemi(radek,
+                        () => { opravMO([sVlastniMO(n, vlastni.value)]); poOpraveVOkne(); },
+                        "Přepsat MO v listu — návrh " + n.navrh + ", nebo co je v políčku",
+                        () => ignoruj("mo", n), "mo"));
+                });
+
+                if (pocet > 1) {
+                    d.appendChild(tlacitkoMO("✓ Přepsat " + (pocet < 5 ? "všechny " : "všech ") + pocet, "mo-skupina", true, "Přepíše MO v listu u celé skupiny",
+                        () => { opravMO(mojePole.map(v => sVlastniMO(v.nalez, v.vlastni.value))); poOpraveVOkne(); }));
+                    d.appendChild(tlacitkoMO("✗ Nechat", "mo-nechat", false, TITULEK_IGNOR, () => {
+                        const ig = nactiIgnor();
+                        g.nalezy.forEach(n => { ig[klicNalezu("mo", n)] = true; });
+                        ulozIgnor(ig);
+                        vykresli();
+                        otevriOknoTed();
+                    }));
+                }
+                if (mapa) {
+                    d.appendChild(tlacitkoMO("Ukázat na mapě", "mo-mapa", false, "Zakroužkuje země na mapě, potvrdit se dají rovnou tam",
+                        () => { zavriOkno(); mapa.kontrola(g.klic); }));
+                }
+                if (pocet > 1) {
+                    d.appendChild(tlacitkoMO(rozbaleno ? "sbalit ▴" : "po jedné ▾", "mo-rozbal", false, "Vlastní hodnota a potvrzení u každé země zvlášť",
+                        () => { stav.moRozbaleno[g.klic] = !rozbaleno; otevriOknoTed(); }));
+                }
+                blok.appendChild(d);
             });
 
             if (k.neovereno.length) {
@@ -8947,6 +9255,7 @@ if (!window.DarkElfUtils) {
 
             stav.mojeSK = mojeSKZeSeznamu(cast, hlavicka);
             if (zeme) naplnSoupiskuVolby(alianceVMape(zeme));
+            obnovMiry();
             konecMereni();
         }
 
@@ -9059,7 +9368,7 @@ if (!window.DarkElfUtils) {
             e.preventDefault();
 
             if (!vstup.value.trim()) {
-                if (!nactiSoupiskuVolbu()) {
+                if (!nactiSoupiskuVolbu().length) {
                     stavKouzleni.textContent = "Vlep nejdřív magic list — prázdné pole nechroustám.";
                     stavKouzleni.style.display = "block";
                     vstup.focus();
@@ -9128,6 +9437,27 @@ if (!window.DarkElfUtils) {
             if (formularPodpis() !== podpisFormulare) prekresliFormular();
         }
 
+        function hlaskaMiru() {
+            const v = stav.mirVynechano;
+            if (!v) return "";
+            return "<span style='color:#ff8866'>Mír, nenaloženo: " + vypisMiru(v.zeme)
+                + ". <a href='#' data-akce='mir-presto' style='color:#ddd'>Naložit i tak</a></span>";
+        }
+        stavKouzleni.addEventListener("click", (e) => {
+            const akce = e.target && e.target.getAttribute ? e.target.getAttribute("data-akce") : null;
+            if (akce === "mir-zadny") { e.preventDefault(); ulozMir(hlavickaMapy()); poZmeneMiru(); return; }
+            if (akce !== "mir-presto") return;
+            e.preventDefault();
+            const v = stav.mirVynechano;
+            if (!v) return;
+            stav.mirVynechano = null;
+
+            if (stav.davka && stav.davka.poradi.indexOf(v.klic) > -1) naklikniRadek(v.radek, v.klic);
+            naklikniRadek(v.radek, v.klic);
+            prekresliFormular("");
+            vykresli();
+        });
+
         function prekresliFormular(hint) {
             podpisFormulare = formularPodpis();
             const f = spocitejFormular(document);
@@ -9149,6 +9479,18 @@ if (!window.DarkElfUtils) {
             if (hint) html += "<br><span style='color:#999'>" + hint + "</span>";
             if (f.zbude != null && f.zbude < 0) {
                 html += "<br><span style='color:#ff8866'>⚠ Na tohle nemáš manu.</span>";
+            }
+
+            if (stav.mirVynechano && stav.davka && stav.davka.poradi.indexOf(stav.mirVynechano.klic) > -1) html += "<br>" + hlaskaMiru();
+
+            const L = window.DarkElfUtils.Spells.LIST;
+            const cervene = f.polozky.some(p => L[p.nazev] && L[p.nazev].typ === "cervene");
+            const mir = cervene ? zemeSMirem(f.zeme, stav.idx, mojeMiry()) : [];
+            if (mir.length) html += "<br><b style='color:#ff5050'>⚠ Tady máš mír: " + vypisMiru(mir) + "</b>";
+            const ja = hlavickaMapy();
+            if (cervene && ja && !zapsaneMiry(ja) && f.zeme.some(j => { const z = stav.idx && stav.idx[normalizeText(j)]; return z && z.hrac && z.id_hrac != null && !jeNaseZem(z, ja); })) {
+                html += "<br><span style='color:#ffaa33'>⚠ Míry účtu " + skAttrSafe(jmenoUctu(ja)) + " nejsou vyplněné, nehlídám je. "
+                    + "<a href='#' data-akce='mir-zadny' style='color:#ddd'>Žádný mír nemá</a></span>";
             }
 
             stavKouzleni.innerHTML = html;
@@ -9325,7 +9667,67 @@ if (!window.DarkElfUtils) {
                 if (najdiOkno()) sessionStorage.setItem(OKNO_ZNOVU_KLIC, "1");
             } catch (e) { }
             zavriOkno();
+            const mapa = mapaProMO();
+            if (mapa) mapa.konec();
         });
+    }
+
+    function jeNaseZem(z, ja) {
+        return !!ja && !!z && z.id_hrac != null && (String(z.id_hrac) === String(ja.id_hrace)
+            || (!!Number(ja.id_aliance) && String(z.id_aliance) === String(ja.id_aliance)));
+    }
+
+    function sousedeZeSmluv(smlouvy) {
+        const out = {}, VALKA = 6;
+        ((smlouvy && smlouvy.smlouvy) || []).forEach(s => {
+            const p = s.private || {}, v = s.public || {}, seznam = out[s.id] = [];
+            for (let i = 1; i <= 10; i++) {
+                if (s["s" + i] == null) continue;
+                seznam.push({ id: s["s" + i], smlouva: p["d" + i] || p["sm" + i] || 0,
+                              valka: p["sm" + i] === VALKA || p["d" + i] === VALKA || v["w" + i] === 1 });
+            }
+        });
+        return out;
+    }
+
+    function sousedniHraci(sousede, zeme, idxId, ja) {
+        const out = {};
+        (zeme || []).filter(z => ja && z.id_hrac != null && String(z.id_hrac) === String(ja.id_hrace)).forEach(z => {
+            (sousede[z.id] || []).forEach(s => {
+                const c = idxId[s.id];
+                if (!c || !c.hrac || jeNaseZem(c, ja)) return;
+                const h = out[c.id_hrac] || (out[c.id_hrac] = { id: String(c.id_hrac), hrac: c.hrac, hranic: 0, valka: false, smlouva: 0 });
+                h.hranic++;
+                h.valka = h.valka || s.valka;
+                h.smlouva = h.smlouva || s.smlouva;
+            });
+        });
+        return Object.keys(out).map(k => out[k]).sort((a, b) => (b.hranic - a.hranic) || a.hrac.localeCompare(b.hrac, "cs"));
+    }
+
+    function klicMiru(ja) { return odecLigaKlic("mir_" + (ja && ja.id_hrace)); }
+
+    function zapsaneMiry(ja) {
+        if (!ja || ja.id_hrace == null) return null;
+        try {
+            const u = JSON.parse(localStorage.getItem(klicMiru(ja)));
+            if (!u || !u.hraci || (ja.den != null && u.den != null && Number(ja.den) < Number(u.den))) return null;
+            return u.hraci;
+        } catch (e) { return null; }
+    }
+    function nactiMiry(ja) { return zapsaneMiry(ja) || {}; }
+
+    function ulozMir(ja, id, jmeno, ano) {
+        if (!ja || ja.id_hrace == null) return;
+        const hraci = Object.assign({}, nactiMiry(ja));
+        if (id != null) { if (ano) hraci[id] = jmeno; else delete hraci[id]; }
+        try { localStorage.setItem(klicMiru(ja), JSON.stringify({ den: ja.den, hraci: hraci })); } catch (e) { }
+    }
+
+    function zemeSMirem(jmena, idx, miry) {
+        return (jmena || []).map(j => ({ zeme: j, z: idx ? idx[normalizeText(j)] : null }))
+            .filter(x => x.z && x.z.id_hrac != null && miry[x.z.id_hrac])
+            .map(x => ({ zeme: x.zeme, hrac: x.z.hrac }));
     }
 
     if (document.readyState === "loading") {

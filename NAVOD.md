@@ -7,6 +7,8 @@ a z aliančních kouzel, a předvyplní ti formulář. **Poslední klik je vždy
 - [Vložení magic listu](#vložení-magic-listu)
 - [Přehled](#přehled)
 - [Kontrola MO](#kontrola-mo)
+- [Magický háj na tvojí zemi](#magický-háj-na-tvojí-zemi)
+- [Míry](#míry)
 - [Okno s nálezy](#okno-s-nálezy)
 - [Kouzlení](#kouzlení)
 - [Kouzlení na hráče](#kouzlení-na-hráče)
@@ -86,17 +88,53 @@ ten se posílá zpátky do společného.
 Skript **dopočítá magickou obranu neutrálních zemí z mapy**, takže ji nikdo
 nemusí psát ručně. Když se to, co spočítal, rozchází s listem, nabídne opravu:
 
-> **Kontrola MO: 25 sedí · 9 NESEDÍ**
-> ☑ Hadí pláně MO(0→5)
-> ☑ Citadela Temnoty MO(0→5)
+> **MO 0 → 50+** · 3 země · nespo, Prio 1
+> Stojí tam Obranná magická věž (+50).
+> Zem mořeplavců, Pirátská krčma, Zámostí
+> **[ ✓ Přepsat všechny 3 ] [ ✗ Nechat ] [ po jedné ▾ ]**
 
-Zápis **`MO(0→5)`** znamená „v listu je 0, podle mapy je to 5". Číslo vedle
-zaškrtávátka se dá přepsat, když víš líp. Pak **„Použít u zaškrtnutých"** —
-totéž tlačítko přepíše i kouzlo a počet seslání, takže se všechno vyřídí jedním
-klikem. Bez zaškrtnutí se na něm píše **„Použít u celého řádku"**.
+Od verze 1.80 jsou nálezy **po skupinách**: země se stejným kouzlem, stejnou MO
+v listu a stejným důvodem jsou pohromadě. Štítek **`MO 0 → 50+`** znamená
+„v listu je 0, podle mapy je to aspoň 50".
+
+- **✓ Přepsat všechny** opraví MO v listu u celé skupiny.
+- **✗ Nechat** skupinu schová do půlnoci, list se nezmění.
+- **po jedné ▾** rozbalí jednotlivé země. U každé jde napsat vlastní číslo, když
+  víš líp než mapa.
 
 **U hráčských zemí je dopočet nespolehlivý** — tam má list přednost, a proto se
 nic nepřepisuje samo.
+
+---
+
+## Magický háj na tvojí zemi
+
+Magický háj přidává +10 proti červeným kouzlům. Na vlastní zem se červené kouzlo
+píše jen při odchodu, kdy se háj stejně zbourá, takže se do MO u tvých zemí
+**nepočítá**.
+
+Aby se na zbourání nezapomnělo, visí v panelu připomínka **„🌳 Zbourej háj"** se
+zeměmi, kde háj ještě stojí a míří na ně červené kouzlo. Červeně jsou ty, kam už
+letí kouzlo, které by se s hájem odrazilo. Po zbourání připomínka sama zmizí,
+křížkem se schová do půlnoci. Magic list se kvůli ní nemění.
+
+---
+
+## Míry
+
+Mír se domlouvá přes zprávy, takže ho skript z hry nepozná. Pod Soupiskou je proto
+řádek **„Míry"** se jménem účtu, za který zrovna hraješ. Klikem se rozbalí tvoji
+cizí sousedé a **zaškrtneš ty, se kterými máš mír**. Hráče, se kterým nesousedíš,
+přidáš dole přes **„+ přidat dalšího hráče…"**.
+
+- Zem hráče, se kterým máš mír, se **k červenému kouzlu nenaloží**. Skript napíše,
+  které země vynechal, a odkazem **„Naložit i tak"** je vrátíš.
+- Když takovou zem napíšeš do buňky ručně, uvidíš **„⚠ Tady máš mír"**.
+- Žlutá kouzla a společný magic list se tím nemění.
+
+**Každý účet má vlastní seznam.** Dokud ho nikdo nevyplní, svítí tam
+**„nevyplněné"** a u červeného kouzla na cizího hráče je varování. Když žádný mír
+nemáš, klikni na **„Žádný mír nemá"**. S novým věkem ligy se začíná nanovo.
 
 ---
 
@@ -289,11 +327,11 @@ konikPD - 15 - /Arratan,Úrodné pláně/ - nespa od Kaprika
 Jméno, počet zemí, mezi lomítky země, **kam jde útok**, a za poslední pomlčkou
 volný text, který si aliance píše sama.
 
-Od verze 1.67 to umí i správce sám, a to pro **kteroukoli alianci v lize**:
-pod tlačítkem Přechroustat je roletka **Soupiska**. Vyber v ní alianci a její
-hráči se do listu doplní podle mapy. Kdo už v listu je, tomu se opraví jen počet
-zemí, útok mezi lomítky i poznámka mu zůstanou. Volba **vypnuto** odebere jen
-hráče, u kterých nic dopsaného není.
+Správce to umí i sám, a to pro **kterékoli aliance v lize**: pod tlačítkem
+Přechroustat je řádek **Soupiska**. Klikem se rozbalí a **zaškrtneš jednu nebo víc
+aliancí**, jejich hráči se do listu doplní podle mapy. Kdo už v listu je, tomu se
+opraví jen počet zemí, útok mezi lomítky i poznámka mu zůstanou. Odškrtnutí odebere
+jen hráče, u kterých nic dopsaného není.
 
 **Když takový řádek v listu je**, objeví se v přehledu nahoře blok
 **„Kouzlení na hráče"**. Bez něj se nic nemění a přehled vypadá jako vždycky.
@@ -412,7 +450,7 @@ Skript si poradí s tím, jak píšou lidi. Tohle je zápis, do kterého to sjed
 | `nespo_MO20+: Alfa` | MO je aspoň 20 |
 | `nespo: Alfa (57),Beta (58)` | MO zvlášť pro každou zem |
 | `nespo_neu: Alfa` | neobsazená zem, které se MO **nepodařilo** spočítat — zjisti si ji sám |
-| `nespo_MO10_ent: Alfa` | v MO je i **magický háj** (+10 proti červeným kouzlům). **Píše to skript sám** při opravě MO. U tvých zemí háj pozná ze skutečných staveb; u entí země spojence, který si MO napsal sám (i `MO0`), háj nepřičítá; jinde ho u Entů předpokládá |
+| `nespo_MO10_ent: Alfa` | v MO je i **magický háj** (+10 proti červeným kouzlům). **Píše to skript sám** při opravě MO. U tvých zemí se háj nepočítá (viz [Magický háj](#magický-háj-na-tvojí-zemi)); u entí země spojence, který si MO napsal sám (i `MO0`), háj nepřičítá; jinde ho u Entů předpokládá |
 | `nespo_SKmax: Alfa` | tohle chce **nejsilnější seslání, co aliance má** |
 | `Požeh_SK39+: Alfa` | sešli to **silou aspoň 39** — totéž, jen s číslem místo „co nejvíc". Čte se i `SK39`, `sk 39+`, `SK 39-50` (horní mez se zahodí). Kdo práh nesplní, vrací se do plánu |
 | `2×nespo (1 ze 2): Alfa` | z dvojitého seslání je hotové jedno. **Píše to skript sám**, ty to psát nemusíš |

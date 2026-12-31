@@ -31,7 +31,8 @@ nainstalované zvlášť, tomu poběží to jeho a přibalená kopie se nespust�
 
 **Magická obrana**
 - Dopočítá MO neutrálních zemí z mapy, takže ji nemusíš psát ručně.
-- Zkontroluje MO napsanou v listu proti tomu, co vidí na mapě, a nesrovnalosti nahlásí.
+- Zkontroluje MO napsanou v listu proti tomu, co vidí na mapě, a nesrovnalosti nahlásí
+  po skupinách, i s důvodem.
 - U hráčských zemí bere list jako nadřazený — tam je dopočet nespolehlivý.
 
 **Kouzlení**
@@ -44,6 +45,10 @@ nainstalované zvlášť, tomu poběží to jeho a přibalená kopie se nespust�
 - Spočítá cenu many pro celý list i pro jednotlivé dávky, s alianční slevou
   i bez ní, a po naložení ukáže, kolik ti many zbude.
 - Podle tvé SK odhadne šanci, že seslání projde.
+
+**Míry**
+- Zaškrtneš hráče, se kterými máš domluvený mír, a jejich země se k červenému
+  kouzlu nenaloží. Každý účet má vlastní seznam.
 
 **Kouzlení na hráče**
 - Když do listu vlepíš soupisku protivníků z alianční stránky, rozdělí skript
