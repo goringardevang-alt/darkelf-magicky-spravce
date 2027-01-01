@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dark Elf - Magický správce
 // @namespace    https://github.com/goringardevang-alt/darkelf-magicky-spravce
-// @version      1.81
+// @version      1.82
 // @description  Magic list pro darkelf.cz: přečte ho, zkontroluje MO a šance podle tvé SK, naloží dávku do kouzlení, spočítá manu a hlídá, co se doopravdy seslalo. Vše v jednom souboru.
 // @author       Gorin & Claude Opus 5 (základ: Noxtrip)
 // @match        *://*.darkelf.cz/*
@@ -13,7 +13,7 @@
 // ==/UserScript==
 
 // ─────────────────────────────────────────────────────────────
-// Dark Elf - Magický správce v1.81   (Core Utils v2.56 uvnitř)
+// Dark Elf - Magický správce v1.82   (Core Utils v2.57 uvnitř)
 //
 // Základ: magický skript od Noxtripa.
 // Přepsal a rozšířil Claude Opus 5 ve spolupráci s Gorinem.
@@ -27,7 +27,7 @@ if (!window.DarkElfUtils) {
     'use strict';
 
     window.DarkElfUtils = {
-        VERSION: '2.56',
+        VERSION: '2.57',
 
         getLeague: function() {
             const isValid = (val) => val && val !== '0' && val.toLowerCase() !== 'default' && val !== '';
@@ -1562,7 +1562,9 @@ if (!window.DarkElfUtils) {
 
             'napoj':      'Nápoj lásky',
             'pp':         'Příznivé počasí',
-            'vms':        'Magický štít velký'
+            'vms':        'Magický štít velký',
+
+            'pas':        'Pás zmatení'
         },
 
         ZKRATKA: {
@@ -5978,6 +5980,19 @@ if (!window.DarkElfUtils) {
         if (m && m.schovejOkno) m.schovejOkno(je);
     }
 
+    function dosadKouzlo(radek, zkratka) {
+        const c = radek.indexOf(":");
+        if (c < 0) return zkratka + ": " + radek.trim();
+        const casti = radek.slice(0, c).split(/\+(?=\s*\p{L})/u);
+        for (let i = 0; i < casti.length; i++) {
+            const m = casti[i].match(/^(\s*!?\s*(?:\d+\s*[×x]\s*)?)(.*?)((?:[\s_]+(?:mo\s*-?\s*\d|sk\s*(?:max|\d)|(?:neu|ent)(?![\p{L}]))|\s*[("„“”]).*|\s*)$/iu);
+            if (!m || !/\p{L}/u.test(m[2]) || window.DarkElfUtils.Spells.byName(m[2])) continue;
+            casti[i] = m[1] + zkratka + m[3];
+            return casti.join("+") + radek.slice(c);
+        }
+        return radek.slice(0, c).trim() ? radek : zkratka + radek.slice(c);
+    }
+
     function zavriOkno() {
         vsechnyRamy().forEach(w => {
             try {
@@ -6196,10 +6211,12 @@ if (!window.DarkElfUtils) {
             if (n.druh === "radek" && sluzby.roletkaKouzel) {
                 const sel = sluzby.roletkaKouzel();
                 sel.setAttribute("data-akce", "radek-kouzlo");
+
+                let pred = null, po = null;
                 sel.onchange = () => {
                     if (!sel.value) return;
-                    const c = pole.value.indexOf(":");
-                    pole.value = window.DarkElfUtils.Spells.zkratka(sel.value) + ": " + pole.value.slice(c + 1).trim();
+                    if (pole.value !== po) pred = pole.value;
+                    pole.value = po = dosadKouzlo(pred, window.DarkElfUtils.Spells.zkratka(sel.value));
                 };
                 d.appendChild(sel);
             }

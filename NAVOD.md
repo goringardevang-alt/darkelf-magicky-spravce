@@ -175,7 +175,8 @@ nezbude nic.
 
 Od verze 1.81 má nepoznaný řádek nebo neznámá zem pod sebou **políčko s celým řádkem
 listu**. Oprav ho a dej **Uložit** (nebo Enter). Když v řádku chybí kouzlo, vyber ho
-v roletce vedle a dopíše se na začátek; MO si můžeš připsat ručně.
+v roletce vedle a dopíše se na začátek; MO si můžeš připsat ručně. U řádku s víc
+kouzly vymění roletka jen to, které skript nezná, ostatní i MO zůstanou (od 1.82).
 
 Řádek zůstává **ve své sekci**, takže co bylo v Prio 1, bude po opravě zase v Prio 1.
 
