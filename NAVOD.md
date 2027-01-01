@@ -171,6 +171,21 @@ skupinu, ne pro celé okno.
 **Po každé akci se okno překreslí**, takže se seznam postupně zmenšuje, dokud
 nezbude nic.
 
+### Oprava řádku přímo v okně
+
+Od verze 1.81 má nepoznaný řádek nebo neznámá zem pod sebou **políčko s celým řádkem
+listu**. Oprav ho a dej **Uložit** (nebo Enter). Když v řádku chybí kouzlo, vyber ho
+v roletce vedle a dopíše se na začátek; MO si můžeš připsat ručně.
+
+Řádek zůstává **ve své sekci**, takže co bylo v Prio 1, bude po opravě zase v Prio 1.
+
+Dokud je v listu co opravit, zůstane i po obnovení stránky v poli nad Přechroustat.
+Nový list do něj prostě vlož, starý se přepíše celý. Když není co opravovat, je pole
+po obnovení prázdné a list najdeš v přehledu pod ním.
+
+**Na telefonu** s [Mobilní hrou](https://github.com/goringardevang-alt/darkelf-mobilni-hra)
+1.17 a novější se Magie po otevření nálezů schová do štítku vpravo a po zavření se vrátí.
+
 ### Ignorováno
 
 Ignorované se **neztrácí** — leží sbalené dole jako **„Ignorováno do půlnoci (3)"**

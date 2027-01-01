@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Dark Elf - Magický správce
 // @namespace    https://github.com/goringardevang-alt/darkelf-magicky-spravce
-// @version      1.80
+// @version      1.81
 // @description  Magic list pro darkelf.cz: přečte ho, zkontroluje MO a šance podle tvé SK, naloží dávku do kouzlení, spočítá manu a hlídá, co se doopravdy seslalo. Vše v jednom souboru.
 // @author       Gorin & Claude Opus 5 (základ: Noxtrip)
 // @match        *://*.darkelf.cz/*
@@ -13,7 +13,7 @@
 // ==/UserScript==
 
 // ─────────────────────────────────────────────────────────────
-// Dark Elf - Magický správce v1.80   (Core Utils v2.55 uvnitř)
+// Dark Elf - Magický správce v1.81   (Core Utils v2.56 uvnitř)
 //
 // Základ: magický skript od Noxtripa.
 // Přepsal a rozšířil Claude Opus 5 ve spolupráci s Gorinem.
@@ -27,7 +27,7 @@ if (!window.DarkElfUtils) {
     'use strict';
 
     window.DarkElfUtils = {
-        VERSION: '2.55',
+        VERSION: '2.56',
 
         getLeague: function() {
             const isValid = (val) => val && val !== '0' && val.toLowerCase() !== 'default' && val !== '';
@@ -3446,6 +3446,9 @@ if (!window.DarkElfUtils) {
         let aktualni = { nazev: "", radky: [] };
         sekce.push(aktualni);
         const nezarazeno = [];
+
+        const nezarazenoKat = [];
+        const odloz = (line) => { nezarazeno.push(line); nezarazenoKat.push(katRadku(aktualni.nazev, maPrioritu(line), "")); };
         const hraci = [];
 
         let posledni = null;
@@ -3515,7 +3518,7 @@ if (!window.DarkElfUtils) {
                         ctx.nejistyNasobek.push({ klic: klicN, text: stitek, radky: [line],
                                                   kouzla: kouzlaSpoje, nasobek: nasobek });
                     }
-                    nezarazeno.push(line);
+                    odloz(line);
                     posledni = null;
                     return;
                 }
@@ -3543,7 +3546,7 @@ if (!window.DarkElfUtils) {
             }
 
             if (stitek && nepoznaneSpojeni(zbytek)) {
-                nezarazeno.push(line);
+                odloz(line);
                 posledni = null;
                 kouzloHlavicka = null;
                 return;
@@ -3706,7 +3709,7 @@ if (!window.DarkElfUtils) {
             }
 
             if (!maDvojtecku && posledni && vypadaJakoNovyRadek(line, ctx.zemeIdx)) {
-                nezarazeno.push(line);
+                odloz(line);
                 posledni = null;
                 kouzloHlavicka = null;
                 return;
@@ -3725,7 +3728,8 @@ if (!window.DarkElfUtils) {
                 return;
             }
 
-            nezarazeno.push(line);
+            odloz(line);
+            posledni = null;
         });
 
         if (ctx.zemeIdx) {
@@ -3745,7 +3749,7 @@ if (!window.DarkElfUtils) {
         return { hlavicka: hlavicka, nejista: ctx.nejista,
                  nejistaSekce: ctx.nejistaSekce, nejistyNasobek: ctx.nejistyNasobek,
                  hraci: hraci,
-                 sekce: sekce.filter(s => s.radky.length || s.nazev), nezarazeno: nezarazeno };
+                 sekce: sekce.filter(s => s.radky.length || s.nazev), nezarazeno: nezarazeno, nezarazenoKat: nezarazenoKat };
     }
 
     function cenaRadku(r, slevaPct) {
@@ -3801,9 +3805,10 @@ if (!window.DarkElfUtils) {
         });
     }
 
-    function poradiProVystup(data) {
+    function poradiProVystup(data, nutne) {
         const podleKat = {};
         const hraci = [];
+        (nutne || []).forEach(kat => { podleKat[kat] = []; });
 
         data.sekce.forEach(sek => {
             sek.radky.forEach(r => {
@@ -3818,7 +3823,7 @@ if (!window.DarkElfUtils) {
 
         const out = [];
         KAT_PEVNE.concat(hraci).concat([KAT_ZAKOUZLENO]).forEach(kat => {
-            if (podleKat[kat] && podleKat[kat].length) {
+            if (podleKat[kat] && (podleKat[kat].length || (nutne || []).indexOf(kat) > -1)) {
 
                 out.push({ nazev: kat, radky: seradVKategorii(slucRadky(podleKat[kat])) });
             }
@@ -4161,7 +4166,10 @@ if (!window.DarkElfUtils) {
             data.hraci.forEach(h => radky.push(zapisHrace(h, dopisky)));
         }
         let prvniSekce = true;
-        poradiProVystup(data).forEach(sek => {
+
+        const nezarazeno = data.nezarazeno || [], nezKat = data.nezarazenoKat || [];
+        const nutne = nezKat.filter((k, i) => nezKat.indexOf(k) === i);
+        poradiProVystup(data, nutne).forEach(sek => {
             if (sek.nazev) {
                 if (radky.length) radky.push("");
                 radky.push(sek.nazev + ":");
@@ -4170,6 +4178,7 @@ if (!window.DarkElfUtils) {
                 radky.push("");
             }
             prvniSekce = false;
+            nezarazeno.forEach((line, i) => { if (nezKat[i] === sek.nazev) radky.push(line); });
 
             let minulaKat = null;
             spojRodiny(seskupPoKosich(sek.radky)).forEach(puvodni => {
@@ -4217,12 +4226,6 @@ if (!window.DarkElfUtils) {
                 });
             });
         });
-
-        if ((data.nezarazeno || []).length) {
-            radky.push("");
-            data.nezarazeno.forEach(line => radky.push(line));
-        }
-
         const pozn = poznamkaCena(cenaSouhrn);
         if (pozn) { radky.push(""); radky.push(pozn); }
         return radky.join("\n");
@@ -5967,6 +5970,14 @@ if (!window.DarkElfUtils) {
         return nej;
     }
 
+    function mobilniHra() {
+        try { return window.top.__deMobilniHra || null; } catch (e) { return null; }
+    }
+    function uhniMagii(je) {
+        const m = mobilniHra();
+        if (m && m.schovejOkno) m.schovejOkno(je);
+    }
+
     function zavriOkno() {
         vsechnyRamy().forEach(w => {
             try {
@@ -6017,10 +6028,11 @@ if (!window.DarkElfUtils) {
         try { const stary = najdiOkno(); if (stary) scrollBylo = stary.scrollTop || 0; } catch (e) { }
 
         zavriOkno();
-        if (!nalezy.length && !otazky.length && !sekce.length) return;
+        if (!nalezy.length && !otazky.length && !sekce.length) { uhniMagii(false); return; }
 
         const ram = ramProOkno();
         const doc = ram.document;
+        const mobil = !!mobilniHra();
         const sirkaRamu = ram.innerWidth || 700;
         const sirka = Math.max(240, Math.min(640, sirkaRamu - 24));
         const leva = Math.max(8, Math.round((sirkaRamu - sirka) / 2));
@@ -6035,7 +6047,9 @@ if (!window.DarkElfUtils) {
             "margin": "0", "padding": "8px 10px", "float": "none",
             "z-index": "2147483000", "background": "#1a1208",
             "border": "1px solid #553311", "border-radius": "3px",
-            "font-family": "Arial, sans-serif", "font-size": "12px", "color": "#ddd",
+            "font-family": "Arial, sans-serif", "font-size": mobil ? "14px" : "12px", "color": "#ddd",
+
+            "-webkit-text-size-adjust": "none", "text-size-adjust": "none",
             "box-shadow": "0 4px 14px rgba(0,0,0,0.6)"
         };
         Object.keys(hostStyl).forEach(k => okno.style.setProperty(k, hostStyl[k], "important"));
@@ -6052,7 +6066,13 @@ if (!window.DarkElfUtils) {
                 + "input,button{" + zaklad + "font-family:Arial,sans-serif;font-size:11px;}"
                 + "button{background:#332211;color:#ddd;border:1px solid #553311;"
                 + "border-radius:2px;padding:3px 10px;cursor:pointer;}"
-                + "input[type=text]{background:#241a0c;color:#ddd;border:1px solid #553311;}";
+                + "input[type=text]{background:#241a0c;color:#ddd;border:1px solid #553311;}"
+
+                + (mobil ? "a[data-akce=ignor],a[data-akce=zapis-ok],a[data-akce=ignor-vrat]{width:32px!important;"
+                    + "flex:0 0 32px!important;font-size:18px!important;line-height:32px!important;}"
+                    + "a[data-akce=zavrit]{width:36px!important;right:0!important;top:0!important;text-align:center;"
+                    + "font-size:18px!important;line-height:32px!important;}"
+                    + "input[type=text],button,select{font-size:14px!important;min-height:32px;}" : "");
             koren.appendChild(styl);
         }
 
@@ -6062,7 +6082,7 @@ if (!window.DarkElfUtils) {
         krizek.setAttribute("data-akce", "zavrit");
         krizek.style.cssText = zaklad + "position:absolute;right:8px;top:6px;width:14px;"
             + "color:#996655;text-decoration:none;font-size:13px;cursor:pointer;";
-        krizek.onclick = (e) => { e.preventDefault(); zavriOkno(); };
+        krizek.onclick = (e) => { e.preventDefault(); zavriOkno(); uhniMagii(false); };
         koren.appendChild(krizek);
 
         const hlava = doc.createElement("div");
@@ -6128,6 +6148,7 @@ if (!window.DarkElfUtils) {
             r.appendChild(duvod);
 
             r.onclick = () => {
+                if (mobil) return;
                 try {
                     vstupEl.focus();
                     vstupEl.setSelectionRange(n.od, (n.do > n.od) ? n.do : n.od);
@@ -6155,6 +6176,39 @@ if (!window.DarkElfUtils) {
                                        () => sluzby.ignoruj(n.ignorDruh, n), "ignor"));
             }
             return r;
+        };
+
+        const ovladaniRadku = (n) => {
+            const d = doc.createElement("div");
+            d.style.cssText = zaklad + "display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px 8px;";
+            const pole = doc.createElement("input");
+            pole.type = "text";
+            pole.value = n.textRadku.trim();
+            pole.title = "Řádek listu. Enter nebo Uložit ho zapíše a list se přečte znovu.";
+            pole.setAttribute("data-akce", "radek-text");
+            pole.style.cssText = "flex:1 1 100%;min-width:0;padding:3px 5px;";
+            const uloz = () => {
+                if (!sluzby.prepisRadek(n, pole.value)) pole.style.borderColor = "#ff5050";
+            };
+
+            pole.onkeydown = (ev) => { ev.stopPropagation(); if (ev.key === "Enter") { ev.preventDefault(); uloz(); } };
+            d.appendChild(pole);
+            if (n.druh === "radek" && sluzby.roletkaKouzel) {
+                const sel = sluzby.roletkaKouzel();
+                sel.setAttribute("data-akce", "radek-kouzlo");
+                sel.onchange = () => {
+                    if (!sel.value) return;
+                    const c = pole.value.indexOf(":");
+                    pole.value = window.DarkElfUtils.Spells.zkratka(sel.value) + ": " + pole.value.slice(c + 1).trim();
+                };
+                d.appendChild(sel);
+            }
+            const b = doc.createElement("button");
+            b.textContent = "Uložit";
+            b.setAttribute("data-akce", "radek-uloz");
+            b.onclick = (ev) => { ev.preventDefault(); uloz(); };
+            d.appendChild(b);
+            return d;
         };
 
         const ovladaniOsy = (n) => {
@@ -6343,9 +6397,15 @@ if (!window.DarkElfUtils) {
 
         if (nalezy.length) {
             nadpisSekce("✎ Tohle jsem nepobral (" + nalezy.length + ")", "#cc9944", otazky.length > 0);
-            napovedaSekce("Klikni na nález — označí se ti v poli s ML. Oprav a dej znovu Přechroustat.");
-            nalezy.forEach(n => {
+            const jdePrepsat = (n) => !!(n && n.opravitRadek && n.radek && sluzby.prepisRadek);
+            napovedaSekce(nalezy.some(jdePrepsat) ? ("Oprav řádek tady a dej Uložit."
+                    + (mobil ? "" : " Klik na nález ho označí i v poli s ML."))
+                : (mobil ? "" : "Klik na nález ho označí v poli s ML."));
+            nalezy.forEach((n, i) => {
                 koren.appendChild(radekListu(n));
+
+                const dalsi = nalezy[i + 1];
+                if (jdePrepsat(n) && !(jdePrepsat(dalsi) && dalsi.radek === n.radek)) koren.appendChild(ovladaniRadku(n));
 
                 if (n.druh === "osa" && n.osaNalez) koren.appendChild(ovladaniOsy(n));
                 if (n.druh === "osaList") {
@@ -6514,6 +6574,12 @@ if (!window.DarkElfUtils) {
         box.appendChild(hlavicka);
         box.appendChild(telo);
 
+        vstup.addEventListener("paste", (e) => {
+            if (!stav.poleAuto || vstup.value !== stav.poleAuto) return;
+            let t = "";
+            try { t = e.clipboardData.getData("text"); } catch (er) { }
+            if (/\n/.test(t.trim())) vstup.select();
+        });
         try {
             if (nactiHotovy()) { telo.style.display = "block"; hlavicka.textContent = "▾ Přehled magic listu"; }
         } catch (e) {}
@@ -6552,6 +6618,29 @@ if (!window.DarkElfUtils) {
                        zFormulare: null, revize: 0 };
 
         function zmenaDat() { stav.revize++; }
+
+        const textListu = () => vstup.value.trim() ? vstup.value : zpetnyText.value;
+
+        function srovnejPole(nk) {
+            if (stav.poleAuto == null || vstup.value !== stav.poleAuto) return;
+            const ceka = nk.zapis.some(n => FAZE_CTENI[n.druh]) || nk.otazka.length || nk.sekce.length || nk.nasobek.length;
+            stav.poleAuto = ceka ? zpetnyText.value : "";
+            vstup.value = stav.poleAuto;
+        }
+
+        function prectiZnovu(text) {
+            if (vstup.value.trim()) {
+                if (vstup.value === stav.poleAuto) stav.poleAuto = text;
+                vstup.value = text;
+                try { localStorage.setItem(odecLigaKlic("ml"), text); } catch (e) { }
+            }
+            stav.data = parseML(text, { hraci: stav.hraci, zemeIdx: stav.idx, rozhodnuti: stav.rozhodnuti });
+            stav.rucni = null;
+            presunHotove();
+            vykresli();
+            ulozHotovy(zpetnyText.value);
+            otevriOknoTed();
+        }
 
         async function zemeProSoupisku() {
             if (stav.zeme) return stav.zeme;
@@ -6786,7 +6875,7 @@ if (!window.DarkElfUtils) {
         }
 
         function sekceNasobku() {
-            const otazky = stav.data ? otazkyNasobku(stav.data, vstup.value) : [];
+            const otazky = stav.data ? otazkyNasobku(stav.data, textListu()) : [];
             if (!otazky.length) return [];
             return [{
                 nadpis: "✱ Násobek u spojeného štítku", barva: "#ffcc66",
@@ -6856,8 +6945,8 @@ if (!window.DarkElfUtils) {
                 });
             };
             const d = stav.data;
-            rozdel("zapis", d ? chybyZapisu(d, stav.idx, vstup.value, stav.cast, stav.rozhodnutiOs) : []);
-            rozdel("otazka", d ? otazkyKRozhodnuti(d, vstup.value) : []);
+            rozdel("zapis", d ? chybyZapisu(d, stav.idx, textListu(), stav.cast, stav.rozhodnutiOs) : []);
+            rozdel("otazka", d ? otazkyKRozhodnuti(d, textListu()) : []);
             const volby = nactiHlidani();
             rozdel("mo", (d && stav.idx) ? kontrolaMO(d, stav.idx, undefined, volby).nesedi : []);
             const ali = !!(d && stav.idx && stav.cast);
@@ -6872,8 +6961,8 @@ if (!window.DarkElfUtils) {
             rozdel("dobyvani", d ? kontrolaDobyvani(d, stav.idx, stav.utoky) : []);
             rozdel("hrac", nesediPoctyHracu());
             out.hlidani = otazkyHlidani();
-            out.sekce = d ? otazkySekci(d, vstup.value) : [];
-            out.nasobek = d ? otazkyNasobku(d, vstup.value) : [];
+            out.sekce = d ? otazkySekci(d, textListu()) : [];
+            out.nasobek = d ? otazkyNasobku(d, textListu()) : [];
             return out;
         }
 
@@ -6978,7 +7067,7 @@ if (!window.DarkElfUtils) {
 
         function sekceCteni() {
             const out = [];
-            const sekceOtazky = otazkySekci(stav.data, vstup.value);
+            const sekceOtazky = otazkySekci(stav.data, textListu());
             if (sekceOtazky.length) {
                 out.push({
                     nadpis: "🗂 Nadpis, kterému nerozumím", barva: "#ffcc66",
@@ -7085,7 +7174,11 @@ if (!window.DarkElfUtils) {
         function otevriOknoTed() {
             if (!stav.data) return;
             const nk = nalezyKVyrizeni();
-            nk.zapis.forEach(n => { n.ignorDruh = "zapis"; });
+            nk.zapis.forEach(n => {
+                n.ignorDruh = "zapis";
+
+                n.opravitRadek = !!FAZE_CTENI[n.druh] && !/^čeká/.test(n.popis);
+            });
             nk.otazka.forEach(n => { n.ignorDruh = "otazka"; });
 
             const zapisCteni = nk.zapis.filter(n => FAZE_CTENI[n.druh]);
@@ -7179,33 +7272,28 @@ if (!window.DarkElfUtils) {
                 },
                 opravZem: (n) => {
                     if (!n || !n.navrh) return;
-                    const puvodni = vstup.value;
-                    const nahrada = n.navrh.join(",");
+                    const puvodni = textListu();
                     if (puvodni.slice(n.od, n.do) !== n.cast) return;
-                    vstup.value = puvodni.slice(0, n.od) + nahrada + puvodni.slice(n.do);
-                    try { localStorage.setItem(odecLigaKlic("ml"), vstup.value); } catch (e) { }
-                    stav.data = parseML(vstup.value, { hraci: stav.hraci, zemeIdx: stav.idx,
-                                                       rozhodnuti: stav.rozhodnuti });
-                    presunHotove();
-                    vykresli();
-                    ulozHotovy(zpetnyText.value);
-                    otevriOknoTed();
-                }
+                    prectiZnovu(puvodni.slice(0, n.od) + n.navrh.join(",") + puvodni.slice(n.do));
+                },
+
+                prepisRadek: (n, novy) => {
+                    const radky = textListu().split("\n");
+                    if (!novy.trim() || radky[n.radek - 1] !== n.textRadku) return false;
+                    radky[n.radek - 1] = novy.trim();
+                    prectiZnovu(radky.join("\n"));
+                    return true;
+                },
+                roletkaKouzel: () => roletkaVsechKouzel(null)
             }, sekceOkna);
         }
 
         function poRozhodnuti() {
             ulozRozhodnuti(stav.rozhodnuti);
-            vykresli(true);
-            otevriOknoTed();
+            prectiZnovu(textListu());
         }
 
-        function vykresli(znovuParsovat) {
-            if (znovuParsovat) {
-                stav.data = parseML(vstup.value, { hraci: stav.hraci, zemeIdx: stav.idx, rozhodnuti: stav.rozhodnuti });
-
-                stav.rucni = null;
-            }
+        function vykresli() {
             vystup.innerHTML = "";
 
             if (stav.zFormulare) vykresliZFormulare();
@@ -7524,7 +7612,7 @@ if (!window.DarkElfUtils) {
                 upoz.textContent = "⚠ " + cekaji + " "
                     + (cekaji === 1 ? "věc čeká" : (cekaji < 5 ? "věci čekají" : "věcí čeká"))
                     + " na vyřízení" + ignText + " — otevřít";
-                upoz.onclick = (ev) => { ev.preventDefault(); otevriOknoTed(); };
+                upoz.onclick = (ev) => { ev.preventDefault(); otevriOknoTed(); uhniMagii(!!najdiOkno()); };
                 vystup.appendChild(upoz);
             } else if (stav.idx || stav.cast) {
 
@@ -7535,7 +7623,7 @@ if (!window.DarkElfUtils) {
                     + "border-top:1px solid #553311;color:#cc9944;"
                     + "text-decoration:underline dotted;";
                 odkaz.textContent = "kontroly a alianční přehled" + ignText + " — otevřít";
-                odkaz.onclick = (ev) => { ev.preventDefault(); otevriOknoTed(); };
+                odkaz.onclick = (ev) => { ev.preventDefault(); otevriOknoTed(); uhniMagii(!!najdiOkno()); };
                 vystup.appendChild(odkaz);
             }
 
@@ -7573,6 +7661,7 @@ if (!window.DarkElfUtils) {
             const dopisky = (stav.zeme && stav.cast && (stav.data.hraci || []).length)
                 ? dopiskyProHrace(stav.data.hraci, stav.zeme, stav.cast) : null;
             zpetnyText.value = exportML(stav.data, souhrnCeny, null, pokrok, dopisky);
+            srovnejPole(nk);
             zpetnyText.style.display = "block";
             kopirovat.style.display = "inline-block";
             kopirovat.textContent = "Kopírovat zpět do ML";
@@ -9313,6 +9402,7 @@ if (!window.DarkElfUtils) {
             const list = nactiHotovy();
             if (!list) return;
             obnovaBezela = true;
+            if (!vstup.value && !stav.data) stav.poleAuto = "";
             await nactiPodklady();
 
             if (stav.revize !== revizePred) return;
@@ -9354,6 +9444,7 @@ if (!window.DarkElfUtils) {
             stav.presunuto = [];
             stav.rucni = null;
             obnovaBezela = true;
+            stav.poleAuto = null;
             vstup.value = "";
             vystup.innerHTML = "";
             zpetnyText.value = "";
@@ -9408,6 +9499,7 @@ if (!window.DarkElfUtils) {
             ulozHotovy(zpetnyText.value);
 
             otevriOknoTed();
+            if (pocetKVyrizeni()) uhniMagii(true);
         };
 
         function hlidejBunku(ta) {
